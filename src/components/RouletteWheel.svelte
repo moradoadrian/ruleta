@@ -76,8 +76,8 @@
 
     const updateSize = () => {
       if (!containerEl || !renderer) return;
-      const rect = containerEl.getBoundingClientRect();
-      const targetSize = Math.floor(Math.min(rect.width, rect.height || rect.width));
+      // Use clientWidth (untransformed CSS layout width) so CSS scale zoom NEVER triggers canvas reallocations
+      const targetSize = Math.floor(containerEl.clientWidth);
       if (targetSize > 0) {
         renderer.resize(targetSize, window.devicePixelRatio || 1);
       }
@@ -86,6 +86,13 @@
     updateSize();
     const resizeObserver = new ResizeObserver(updateSize);
     resizeObserver.observe(containerEl);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        updateSize();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     const tick = (now: number) => {
       const dt = lastTimestamp === 0 ? 0.016 : Math.min(0.05, (now - lastTimestamp) / 1000);
@@ -188,6 +195,7 @@
     return () => {
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       sound.stopBallRoll();
     };
   });
@@ -489,10 +497,11 @@
     position: relative;
     width: min(100%, 376px);
     aspect-ratio: 1 / 1;
+    border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    filter: drop-shadow(0 22px 36px rgba(0, 0, 0, 0.82));
+    box-shadow: 0 22px 42px rgba(0, 0, 0, 0.85);
   }
 
   canvas {

@@ -1432,7 +1432,14 @@
 
   .v-zero-cap {
     clip-path: polygon(0 28%, 50% 0, 100% 28%, 100% 100%, 0 100%);
-    padding-top: 6px;
+    padding-top: 8px;
+  }
+
+  .v-zero-cap .map-pct {
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 7px;
   }
 
   .v-outside-even {
