@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   AMERICAN_WHEEL_SEQUENCE,
   BLACK_NUMBERS,
+  getImmediateNeighbors,
   getPocketByIndex,
   getPocketColor,
   getPocketIndex,
+  getWheelNeighbors,
   ORDERED_POCKETS,
   POCKET_COUNT,
   RED_NUMBERS,
@@ -57,5 +59,12 @@ describe('American Double-Zero Roulette Wheel Layout (0 & 00)', () => {
       expect(getPocketIndex(pocket)).toBe(idx);
       expect(getPocketByIndex(idx)).toBe(pocket);
     });
+  });
+
+  it('resolves exact physical wheel neighbors around any pocket including wrap-around at 0', () => {
+    expect(getWheelNeighbors(31, 2)).toEqual([8, 19, 31, 18, 6]);
+    expect(getImmediateNeighbors(31)).toEqual({ left: 19, right: 18 });
+    expect(getWheelNeighbors(0, 1)).toEqual([2, 0, 28]);
+    expect(getImmediateNeighbors('00')).toEqual({ left: 1, right: 27 });
   });
 });

@@ -2,6 +2,8 @@ import { getBetSpot } from './betCatalog';
 import type { BetSettlement, PlacedBet, PocketNumber } from './types';
 import { POCKET_COUNT } from './wheelLayout';
 
+const FIRE_BLAZE_ELIGIBLE_TYPES = new Set(['straight', 'split', 'street', 'corner', 'basket']);
+
 export interface RoundSettlement {
   readonly totalStake: number;
   readonly totalReturn: number;
@@ -10,10 +12,24 @@ export interface RoundSettlement {
   readonly winningSpotIds: readonly string[];
 }
 
-export function evaluateBet(bet: PlacedBet, winningNumber: PocketNumber): BetSettlement {
+export function evaluateBet(
+  bet: PlacedBet,
+  winningNumber: PocketNumber,
+  fireBlazeMultiplier: number | null = null,
+): BetSettlement {
   const spot = getBetSpot(bet.spotId);
   const won = spot.numbers.includes(winningNumber);
-  const profit = won ? bet.amount * spot.payoutMultiplier : 0;
+
+  let effectiveMultiplier = spot.payoutMultiplier;
+  if (won && fireBlazeMultiplier && FIRE_BLAZE_ELIGIBLE_TYPES.has(spot.type)) {
+    const scaled = Math.max(
+      spot.payoutMultiplier,
+      Math.round(fireBlazeMultiplier / spot.numbers.length),
+    );
+    effectiveMultiplier = scaled;
+  }
+
+  const profit = won ? bet.amount * effectiveMultiplier : 0;
   const totalReturn = won ? bet.amount + profit : 0;
 
   return {
@@ -29,6 +45,7 @@ export function evaluateBet(bet: PlacedBet, winningNumber: PocketNumber): BetSet
 export function settleRound(
   bets: readonly PlacedBet[],
   winningNumber: PocketNumber,
+  fireBlazeMultiplier: number | null = null,
 ): RoundSettlement {
   let totalStake = 0;
   let totalReturn = 0;
@@ -36,7 +53,7 @@ export function settleRound(
   const winningSpotIds: string[] = [];
 
   for (const bet of bets) {
-    const result = evaluateBet(bet, winningNumber);
+    const result = evaluateBet(bet, winningNumber, fireBlazeMultiplier);
     settlements.push(result);
     totalStake += result.stake;
     totalReturn += result.totalReturn;

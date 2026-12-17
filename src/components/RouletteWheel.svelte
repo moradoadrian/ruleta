@@ -10,23 +10,25 @@
     type WheelFrameState,
   } from '../animation/wheelPhysics';
   import { WheelRenderer } from '../canvas/WheelRenderer';
-  import { getPocketLocalAngle, isZeroPocket } from '../engine/wheelLayout';
-  import type { PendingSpin, SpinOutcome } from '../engine/types';
+  import { getImmediateNeighbors, getPocketColor, getPocketLocalAngle, isZeroPocket } from '../engine/wheelLayout';
+  import type { FireBlazeNumber, PendingSpin, SpinOutcome } from '../engine/types';
   import type { SoundEngine } from '../audio/SoundEngine';
 
   interface Props {
     pendingSpin: PendingSpin | null;
     lastOutcome: SpinOutcome | null;
     sound: SoundEngine;
+    onFireBlazeReveal?: (numbers: readonly FireBlazeNumber[]) => void;
     onSpinComplete: () => void;
   }
 
-  let { pendingSpin, lastOutcome, sound, onSpinComplete }: Props = $props();
+  let { pendingSpin, lastOutcome, sound, onFireBlazeReveal, onSpinComplete }: Props = $props();
 
   let containerEl: HTMLDivElement | null = $state(null);
   let canvasEl: HTMLCanvasElement | null = $state(null);
   let cameraZoom = $state(false);
   let bannerText = $state<string | null>(null);
+  let revealedFireNumbers = $state<readonly FireBlazeNumber[]>([]);
 
   // Imperative animation state (outside Svelte reactivity for 60-120fps)
   let renderer: WheelRenderer | null = null;
@@ -40,12 +42,17 @@
   let settledPocketIndex: number | null = null;
   let highlightAlpha = 0;
   let spinCompletedEmitted = false;
+  let fireRevealEmitted = false;
+  let currentSpinFireNumbers: readonly FireBlazeNumber[] = [];
   let ballTrail: { angle: number; radius: number }[] = [];
 
   $effect(() => {
     if (pendingSpin && pendingSpin.spinId !== activeSpinId) {
       activeSpinId = pendingSpin.spinId;
       spinCompletedEmitted = false;
+      fireRevealEmitted = false;
+      currentSpinFireNumbers = pendingSpin.fireBlazeNumbers;
+      revealedFireNumbers = [];
       settledPocketIndex = null;
       highlightAlpha = 0;
       prevProgress = 0;
@@ -92,7 +99,6 @@
         frame = evaluateSpinFrame(activeTrajectory, elapsedSec);
         idleWheelAngle = frame.wheelAngle;
 
-        // Track comet motion trail while ball is airborne/rolling
         if (!frame.settled) {
           ballTrail.push({ angle: frame.ballAngle, radius: frame.ballRadius });
           if (ballTrail.length > 15) ballTrail.shift();
@@ -100,12 +106,19 @@
           ballTrail = [];
         }
 
+        // Dramatic Fire Blaze numbers ignition mid-spin (just like 0:11-0:15 in video)
+        if (!fireRevealEmitted && frame.progress >= 0.22 && currentSpinFireNumbers.length > 0) {
+          fireRevealEmitted = true;
+          revealedFireNumbers = currentSpinFireNumbers;
+          onFireBlazeReveal?.(currentSpinFireNumbers);
+        }
+
         // Dramatic studio close-up zoom during the ball drop into pockets
         const shouldZoom = frame.progress > 0.44 && frame.progress < 0.96;
         if (shouldZoom !== cameraZoom) {
           cameraZoom = shouldZoom;
         }
-        if (frame.progress > 0.36 && bannerText !== null) {
+        if (frame.progress > 0.32 && bannerText !== null) {
           bannerText = null;
         }
 
@@ -179,6 +192,14 @@
     };
   });
 
+  const displayFireNumbers = $derived(
+    pendingSpin ? revealedFireNumbers : (lastOutcome?.fireBlazeNumbers ?? []),
+  );
+
+  const winNeighbors = $derived(
+    !pendingSpin && lastOutcome ? getImmediateNeighbors(lastOutcome.winningNumber) : null,
+  );
+
   const outcomeProps = $derived.by(() => {
     if (!lastOutcome) return null;
     const n = lastOutcome.winningNumber;
@@ -194,14 +215,29 @@
   <!-- Illuminated Live TV Studio Arch Backdrop -->
   <div class="studio-backdrop" aria-hidden="true">
     <div class="studio-arch">
-      <div class="studio-screen">
-        <div class="studio-logo">
-          <span class="studio-logo__eyebrow">LIVE STUDIO · 0 &amp; 00</span>
-          <span class="studio-logo__title">FIRE BLAZE ROULETTE</span>
-        </div>
+      <div class="studio-screen" class:studio-screen--fire={displayFireNumbers.length > 0 && pendingSpin !== null}>
+        {#if displayFireNumbers.length > 0 && pendingSpin !== null}
+          <!-- Dramatic Playtech Fire Blaze Numbers Reveal on Studio Screen -->
+          <div class="fire-screen-reveal">
+            <span class="fire-screen-eyebrow">🔥 NÚMEROS EN LLAMAS</span>
+            <div class="fire-cards">
+              {#each displayFireNumbers as fb}
+                <span class="fire-card tabular">
+                  <strong>{fb.number}</strong>
+                  <small>×{fb.multiplier}</small>
+                </span>
+              {/each}
+            </div>
+          </div>
+        {:else}
+          <div class="studio-logo">
+            <span class="studio-logo__eyebrow">LIVE STUDIO · 0 &amp; 00</span>
+            <span class="studio-logo__title">MEGA FIRE BLAZE</span>
+          </div>
+        {/if}
       </div>
     </div>
-    <!-- Subtle Rising Studio Embers -->
+    <!-- Floating Studio Embers -->
     <span class="ember ember--1"></span>
     <span class="ember ember--2"></span>
     <span class="ember ember--3"></span>
@@ -220,6 +256,20 @@
     {#if bannerText}
       <div class="broadcast-banner" role="status">
         <span>{bannerText}</span>
+      </div>
+    {/if}
+
+    <!-- Iconic Playtech Live 3-Pocket Winning Zoom Badge (e.g. 19 | [31] | 18) -->
+    {#if !pendingSpin && lastOutcome && winNeighbors}
+      <div class="neighbors-zoom-strip" aria-label="Número ganador y vecinos en cilindro">
+        <span class="nz-side nz-side--{getPocketColor(winNeighbors.left)} tabular">{winNeighbors.left}</span>
+        <span class="nz-center nz-center--{lastOutcome.color} tabular">
+          {lastOutcome.winningNumber}
+          {#if lastOutcome.fireBlazeHitMultiplier}
+            <small class="nz-fire-tag">×{lastOutcome.fireBlazeHitMultiplier}</small>
+          {/if}
+        </span>
+        <span class="nz-side nz-side--{getPocketColor(winNeighbors.right)} tabular">{winNeighbors.right}</span>
       </div>
     {/if}
   </div>
@@ -250,13 +300,13 @@
         </div>
         {#if lastOutcome.totalReturn > 0}
           <div class="result-win tabular">
-            +{lastOutcome.totalReturn.toLocaleString('es-ES')}
+            +${lastOutcome.totalReturn.toLocaleString('es-ES')}
           </div>
         {/if}
       </div>
     {:else}
       <div class="status-pill">
-        <span>HAGAN SUS APUESTAS · DOBLE CERO (0 · 00)</span>
+        <span>HAGA SUS APUESTAS · DOBLE CERO (0 · 00)</span>
       </div>
     {/if}
   </div>
@@ -269,9 +319,9 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
-    padding: 18px 16px 14px;
+    padding: 16px 14px 12px;
     border-radius: var(--radius-lg);
     overflow: hidden;
     background: radial-gradient(ellipse at 50% 20%, #3a0d0a 0%, #160506 58%, #090305 100%);
@@ -285,10 +335,9 @@
     border-color: rgba(255, 136, 48, 0.65);
     box-shadow:
       0 20px 60px rgba(0, 0, 0, 0.85),
-      0 0 36px rgba(230, 62, 22, 0.25);
+      0 0 36px rgba(230, 62, 22, 0.28);
   }
 
-  /* Studio Arch Backdrop matching Fire Blaze Live TV Stage */
   .studio-backdrop {
     position: absolute;
     inset: 0;
@@ -298,29 +347,33 @@
 
   .studio-arch {
     position: absolute;
-    top: 10px;
+    top: 8px;
     left: 50%;
     transform: translateX(-50%);
-    width: 90%;
-    height: 56%;
-    border-radius: 34px;
-    padding: 4px;
+    width: 92%;
+    height: 54%;
+    border-radius: 30px;
+    padding: 3.5px;
     background: linear-gradient(135deg, #ffce66 0%, #c82210 48%, #ffaa38 100%);
-    opacity: 0.72;
+    opacity: 0.8;
     box-shadow: 0 0 32px rgba(255, 118, 32, 0.35);
   }
 
   .studio-screen {
     width: 100%;
     height: 100%;
-    border-radius: 30px;
-    background:
-      radial-gradient(ellipse at 50% 35%, #2244a8 0%, #101e59 55%, #080d29 100%);
+    border-radius: 26px;
+    background: radial-gradient(ellipse at 50% 35%, #2244a8 0%, #101e59 55%, #080d29 100%);
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding-top: 10px;
+    padding-top: 8px;
     box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.65);
+    transition: background 0.4s ease;
+  }
+
+  .studio-screen--fire {
+    background: radial-gradient(ellipse at 50% 25%, #b84210 0%, #2a1038 58%, #0a0b22 100%);
   }
 
   .studio-logo {
@@ -332,26 +385,72 @@
   }
 
   .studio-logo__eyebrow {
-    font-size: 9px;
+    font-size: 8.5px;
     font-weight: 700;
     letter-spacing: 0.22em;
     color: #ffe294;
-    text-shadow: 0 0 8px rgba(255, 198, 72, 0.7);
   }
 
   .studio-logo__title {
     font-family: var(--font-display);
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 700;
     letter-spacing: 0.14em;
     background: linear-gradient(180deg, #fff6d2 0%, #ffb636 52%, #ff5a1f 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.8));
   }
 
-  /* Subtle floating warm embers */
+  /* Dramatic Fire Blaze Numbers Reveal */
+  .fire-screen-reveal {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    animation: fadeSlideUp 0.3s ease-out;
+  }
+
+  .fire-screen-eyebrow {
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    color: #ffe699;
+    text-shadow: 0 0 10px rgba(255, 130, 24, 0.9);
+  }
+
+  .fire-cards {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .fire-card {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: linear-gradient(180deg, #ff9924 0%, #b52408 100%);
+    border: 1.5px solid #fff0a8;
+    box-shadow: 0 0 16px rgba(255, 132, 24, 0.85);
+    line-height: 1.05;
+  }
+
+  .fire-card strong {
+    font-size: 13px;
+    font-weight: 800;
+    color: #ffffff;
+  }
+
+  .fire-card small {
+    font-size: 8.5px;
+    font-weight: 700;
+    color: #fff3b0;
+  }
+
   .ember {
     position: absolute;
     bottom: -10px;
@@ -369,15 +468,12 @@
   .ember--4 { left: 64%; animation-delay: 0.6s; width: 5px; height: 5px; }
   .ember--5 { left: 79%; animation-delay: 1.8s; width: 3px; height: 3px; }
   .ember--6 { left: 89%; animation-delay: 3.1s; }
-
-  .studio-stage--spinning .ember {
-    animation-duration: 2.4s;
-  }
+  .studio-stage--spinning .ember { animation-duration: 2.2s; }
 
   .wheel-pedestal {
     position: relative;
     z-index: 2;
-    margin-top: 28px;
+    margin-top: 32px;
     width: 100%;
     display: flex;
     align-items: center;
@@ -391,7 +487,7 @@
 
   .wheel-canvas-wrap {
     position: relative;
-    width: min(100%, 392px);
+    width: min(100%, 376px);
     aspect-ratio: 1 / 1;
     display: flex;
     align-items: center;
@@ -410,31 +506,82 @@
     left: 50%;
     transform: translateX(-50%);
     z-index: 6;
-    padding: 9px 22px;
+    padding: 8px 20px;
     border-radius: 8px;
-    background: rgba(6, 7, 12, 0.84);
+    background: rgba(6, 7, 12, 0.86);
     border-top: 1px solid rgba(255, 214, 120, 0.55);
     border-bottom: 1px solid rgba(255, 214, 120, 0.55);
     backdrop-filter: blur(8px);
-    text-align: center;
     white-space: nowrap;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
     animation: fadeSlideUp 0.25s ease-out;
   }
 
   .broadcast-banner span {
-    font-family: var(--font-sans);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
     letter-spacing: 0.14em;
     color: #ffffff;
-    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
   }
+
+  /* Iconic 3-pocket Winning Zoom Overlay (19 | [31] | 18) */
+  .neighbors-zoom-strip {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 224, 130, 0.55);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.8);
+    animation: fadeSlideUp 0.28s ease-out;
+  }
+
+  .nz-side {
+    min-width: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.85);
+    opacity: 0.88;
+  }
+
+  .nz-center {
+    min-width: 48px;
+    height: 40px;
+    padding: 0 8px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 800;
+    color: #ffffff;
+    border-left: 1.5px solid #ffe49c;
+    border-right: 1.5px solid #ffe49c;
+    line-height: 1;
+  }
+
+  .nz-fire-tag {
+    font-size: 9px;
+    color: #ffe284;
+    font-weight: 800;
+  }
+
+  .nz-side--red, .nz-center--red { background: #b91c1c; }
+  .nz-side--black, .nz-center--black { background: #181b24; }
+  .nz-side--green, .nz-center--green { background: #15803d; }
 
   .wheel-status-bar {
     position: relative;
     z-index: 2;
-    min-height: 48px;
+    min-height: 44px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -451,9 +598,8 @@
     border: 1px solid rgba(255, 206, 102, 0.35);
     color: #ffe299;
     font-family: var(--font-display);
-    font-size: 10.5px;
+    font-size: 10px;
     letter-spacing: 0.13em;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   }
 
   .status-pill--spinning {
@@ -474,8 +620,8 @@
   .result-callout {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 6px 14px 6px 8px;
+    gap: 10px;
+    padding: 5px 12px 5px 6px;
     border-radius: 999px;
     background: rgba(12, 10, 14, 0.92);
     border: 1px solid rgba(255, 206, 102, 0.48);
@@ -484,93 +630,49 @@
   }
 
   .result-badge {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-family: var(--font-sans);
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 800;
     color: #ffffff;
     border: 2px solid #f7cf6a;
-    box-shadow: 0 0 14px rgba(247, 207, 106, 0.35);
   }
 
-  .result-badge--red {
-    background: linear-gradient(145deg, #e12620, #8a100c);
-  }
+  .result-badge--red { background: linear-gradient(145deg, #e12620, #8a100c); }
+  .result-badge--black { background: linear-gradient(145deg, #272b36, #0d0f14); }
+  .result-badge--green { background: linear-gradient(145deg, #16a34a, #085726); }
 
-  .result-badge--black {
-    background: linear-gradient(145deg, #272b36, #0d0f14);
-  }
-
-  .result-badge--green {
-    background: linear-gradient(145deg, #16a34a, #085726);
-  }
-
-  .result-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-
-  .result-title {
-    font-family: var(--font-display);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    color: #ffffff;
-  }
-
-  .result-sub {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
+  .result-meta { display: flex; flex-direction: column; gap: 1px; }
+  .result-title { font-family: var(--font-display); font-size: 11.5px; font-weight: 700; letter-spacing: 0.09em; color: #ffffff; }
+  .result-sub { font-size: 10.5px; color: var(--text-muted); }
 
   .result-win {
-    margin-left: 6px;
-    padding: 4px 11px;
+    margin-left: 4px;
+    padding: 4px 10px;
     border-radius: 999px;
     background: linear-gradient(135deg, #ffe07d, #e08d1e);
     color: #1a0d02;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 800;
-    box-shadow: 0 0 14px rgba(255, 196, 62, 0.45);
   }
 
   @keyframes riseEmber {
-    0% {
-      transform: translateY(0) scale(0.6);
-      opacity: 0;
-    }
-    20% {
-      opacity: 0.75;
-    }
-    100% {
-      transform: translateY(-290px) translateX(14px) scale(0.2);
-      opacity: 0;
-    }
+    0% { transform: translateY(0) scale(0.6); opacity: 0; }
+    20% { opacity: 0.75; }
+    100% { transform: translateY(-280px) translateX(14px) scale(0.2); opacity: 0; }
   }
 
   @media (max-width: 1080px) {
-    .wheel-canvas-wrap {
-      width: min(82vw, 330px);
-    }
+    .wheel-canvas-wrap { width: min(76vw, 310px); }
   }
 
   @media (max-width: 640px) {
-    .studio-stage {
-      padding: 12px 10px 10px;
-    }
-
-    .wheel-pedestal {
-      margin-top: 22px;
-    }
-
-    .wheel-canvas-wrap {
-      width: min(84vw, 282px);
-    }
+    .studio-stage { padding: 10px 8px 8px; gap: 6px; }
+    .wheel-pedestal { margin-top: 28px; }
+    .wheel-canvas-wrap { width: min(74vw, 255px); }
   }
 </style>

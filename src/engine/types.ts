@@ -86,12 +86,24 @@ export interface BetSettlement {
   readonly totalReturn: number;
 }
 
+export interface FireBlazeNumber {
+  readonly number: PocketNumber;
+  readonly multiplier: number;
+}
+
+export interface FavoriteBetPreset {
+  readonly id: string;
+  readonly name: string;
+  readonly bets: readonly PlacedBet[];
+}
+
 export interface PendingSpin {
   readonly spinId: number;
   readonly winningNumber: PocketNumber;
   readonly color: PocketColor;
   readonly pocketIndex: number;
   readonly totalStake: number;
+  readonly fireBlazeNumbers: readonly FireBlazeNumber[];
 }
 
 export interface SpinOutcome {
@@ -105,6 +117,8 @@ export interface SpinOutcome {
   readonly netProfit: number;
   readonly settlements: readonly BetSettlement[];
   readonly winningSpotIds: readonly string[];
+  readonly fireBlazeNumbers: readonly FireBlazeNumber[];
+  readonly fireBlazeHitMultiplier: number | null;
 }
 
 export type GamePhase = 'betting' | 'spinning' | 'payout';
@@ -121,9 +135,13 @@ export interface GameStatistics {
   readonly redCount: number;
   readonly blackCount: number;
   readonly greenCount: number;
+  readonly zeroCount: number;
+  readonly doubleZeroCount: number;
   readonly redPct: number;
   readonly blackPct: number;
   readonly greenPct: number;
+  readonly zeroPct: number;
+  readonly doubleZeroPct: number;
   readonly evenCount: number;
   readonly oddCount: number;
   readonly evenPct: number;
@@ -133,7 +151,9 @@ export interface GameStatistics {
   readonly lowPct: number;
   readonly highPct: number;
   readonly dozenCounts: readonly [number, number, number];
+  readonly dozenPcts: readonly [number, number, number];
   readonly columnCounts: readonly [number, number, number];
+  readonly columnPcts: readonly [number, number, number];
   readonly frequencies: readonly NumberFrequency[];
   readonly hotNumbers: readonly NumberFrequency[];
   readonly coldNumbers: readonly NumberFrequency[];
@@ -142,6 +162,7 @@ export interface GameStatistics {
 export interface ActionResult {
   readonly ok: boolean;
   readonly error?: string;
+  readonly insufficientFunds?: boolean;
 }
 
 export interface EngineSnapshot {
@@ -154,6 +175,7 @@ export interface EngineSnapshot {
   readonly canRepeat: boolean;
   readonly canDouble: boolean;
   readonly canSpin: boolean;
+  readonly fireBlazeEnabled: boolean;
   readonly pendingSpin: PendingSpin | null;
   readonly lastOutcome: SpinOutcome | null;
   readonly history: readonly SpinOutcome[];

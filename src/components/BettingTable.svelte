@@ -5,6 +5,8 @@
     CHIP_DENOMINATIONS,
     type BetType,
     type ChipDenomination,
+    type FireBlazeNumber,
+    type GameStatistics,
     type NumericPocket,
     type PlacedBet,
     type PocketNumber,
@@ -12,29 +14,42 @@
   } from '../engine/types';
   import { getPocketColor } from '../engine/wheelLayout';
   import CasinoChip from './CasinoChip.svelte';
+  import RacetrackTable from './RacetrackTable.svelte';
 
   interface Props {
     activeBets: readonly PlacedBet[];
     lastOutcome: SpinOutcome | null;
+    statistics: GameStatistics;
+    showMapStats: boolean;
+    fireBlazeNumbers: readonly FireBlazeNumber[];
+    viewMode: 'grid' | 'racetrack';
     disabled: boolean;
     removeMode: boolean;
     balance: number;
     selectedChip: ChipDenomination;
     onSelectChip: (chip: ChipDenomination) => void;
     onPlaceBet: (spotId: string) => void;
+    onPlaceNeighbors: (center: PocketNumber, radius: number) => void;
     onRemoveBet: (spotId: string) => void;
+    onToggleViewMode: () => void;
   }
 
   let {
     activeBets,
     lastOutcome,
+    statistics,
+    showMapStats,
+    fireBlazeNumbers,
+    viewMode,
     disabled,
     removeMode,
     balance,
     selectedChip,
     onSelectChip,
     onPlaceBet,
+    onPlaceNeighbors,
     onRemoveBet,
+    onToggleViewMode,
   }: Props = $props();
 
   let hoveredSpotId = $state<string | null>(null);
@@ -266,6 +281,47 @@
   const winningSpotSet = $derived(new Set(lastOutcome?.winningSpotIds ?? []));
   const winningNumber = $derived(lastOutcome?.winningNumber ?? null);
 
+  const fireMap = $derived.by(() => {
+    const map = new Map<PocketNumber, number>();
+    for (const fb of fireBlazeNumbers) {
+      map.set(fb.number, fb.multiplier);
+    }
+    return map;
+  });
+
+  const hotNumberSet = $derived(
+    showMapStats && statistics.totalSpins > 0
+      ? new Set(statistics.hotNumbers.slice(0, 6).map((h) => h.number))
+      : new Set<PocketNumber>(),
+  );
+
+  const coldNumberSet = $derived(
+    showMapStats && statistics.totalSpins >= 4
+      ? new Set(statistics.coldNumbers.slice(0, 4).map((c) => c.number))
+      : new Set<PocketNumber>(),
+  );
+
+  const hasMapStats = $derived(showMapStats && statistics.totalSpins > 0);
+
+  function getOutsideStatPct(spotId: string): number | null {
+    if (!hasMapStats) return null;
+    switch (spotId) {
+      case 'low': return statistics.lowPct;
+      case 'high': return statistics.highPct;
+      case 'even': return statistics.evenPct;
+      case 'odd': return statistics.oddPct;
+      case 'red': return statistics.redPct;
+      case 'black': return statistics.blackPct;
+      case 'dozen-1': return statistics.dozenPcts[0];
+      case 'dozen-2': return statistics.dozenPcts[1];
+      case 'dozen-3': return statistics.dozenPcts[2];
+      case 'column-1': return statistics.columnPcts[0];
+      case 'column-2': return statistics.columnPcts[1];
+      case 'column-3': return statistics.columnPcts[2];
+      default: return null;
+    }
+  }
+
   function flashTouchPreview(spotId: string): void {
     recentTouchSpotId = spotId;
     if (touchFeedbackTimer) clearTimeout(touchFeedbackTimer);
@@ -412,28 +468,47 @@
       <button
         type="button"
         class="tool-pill"
-        class:tool-pill--active={dragPaintEnabled}
-        onclick={() => (dragPaintEnabled = !dragPaintEnabled)}
-        title={dragPaintEnabled ? 'Arrastre para pintar fichas activado' : 'Activar arrastre para pintar fichas'}
-        aria-pressed={dragPaintEnabled}
+        class:tool-pill--active={viewMode === 'racetrack'}
+        onclick={onToggleViewMode}
+        title="Cambiar entre tapete y pista ovalada de vecinos"
       >
-        ✦ Arrastre
+        ⬭ {viewMode === 'racetrack' ? 'Tapete' : 'Vecinos'}
       </button>
-      <button
-        type="button"
-        class="tool-pill"
-        onclick={() => (orientation = orientation === 'horizontal' ? 'vertical' : 'horizontal')}
-        title="Cambiar orientación del tapete"
-      >
-        {orientation === 'horizontal' ? '⇅ Vertical' : '⇄ Horiz.'}
-      </button>
+      {#if viewMode === 'grid'}
+        <button
+          type="button"
+          class="tool-pill"
+          class:tool-pill--active={dragPaintEnabled}
+          onclick={() => (dragPaintEnabled = !dragPaintEnabled)}
+          title={dragPaintEnabled ? 'Arrastre para pintar fichas activado' : 'Activar arrastre para pintar fichas'}
+          aria-pressed={dragPaintEnabled}
+        >
+          ✦ Arrastre
+        </button>
+        <button
+          type="button"
+          class="tool-pill"
+          onclick={() => (orientation = orientation === 'horizontal' ? 'vertical' : 'horizontal')}
+          title="Cambiar orientación del tapete"
+        >
+          {orientation === 'horizontal' ? '⇅ Vertical' : '⇄ Horiz.'}
+        </button>
+      {/if}
     </div>
   </div>
 
-  <!-- Table Grid + Right-Side Vertical Chip Rail -->
+  <!-- Table Grid OR Oval Racetrack + Right-Side Vertical Chip Rail -->
   <div class="table-with-rail">
     <div class="table-main-col">
-      {#if orientation === 'horizontal'}
+      {#if viewMode === 'racetrack'}
+        <RacetrackTable
+          {activeBets}
+          {lastOutcome}
+          {fireBlazeNumbers}
+          {disabled}
+          {onPlaceNeighbors}
+        />
+      {:else if orientation === 'horizontal'}
         <!-- HORIZONTAL DARK-GLASS DOUBLE-ZERO TABLE -->
         <div class="felt-scroll">
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -454,6 +529,7 @@
                   data-straight-id="straight-00"
                   class="gcell gcell--zero gcell--zero-top"
                   class:gcell--hl={highlightedNumbers.has('00')}
+                  class:gcell--fire={fireMap.has('00')}
                   class:gcell--win={winningNumber === '00'}
                   {disabled}
                   onpointerenter={(e) => handlePointerEnter(e, 'straight-00')}
@@ -462,8 +538,10 @@
                   oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
                   aria-label="Pleno 00"
                 >
+                  {#if hasMapStats}<span class="map-pct tabular">{Math.round(statistics.doubleZeroPct)}%</span>{/if}
                   <span class="gnum gnum--green">00</span>
-                  {#if winningNumber === '00'}<span class="dolly"></span>{/if}
+                  {#if fireMap.has('00')}<span class="fire-tag tabular">×{fireMap.get('00')}</span>{/if}
+                  {#if winningNumber === '00'}<span class="win-ring"></span>{/if}
                   {#if betAmountMap.has('straight-00')}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get('straight-00')!} size="sm" winning={winningSpotSet.has('straight-00')} />
@@ -477,6 +555,7 @@
                   data-straight-id="straight-0"
                   class="gcell gcell--zero gcell--zero-bot"
                   class:gcell--hl={highlightedNumbers.has(0)}
+                  class:gcell--fire={fireMap.has(0)}
                   class:gcell--win={winningNumber === 0}
                   {disabled}
                   onpointerenter={(e) => handlePointerEnter(e, 'straight-0')}
@@ -485,8 +564,10 @@
                   oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
                   aria-label="Pleno 0"
                 >
+                  {#if hasMapStats}<span class="map-pct tabular">{Math.round(statistics.zeroPct)}%</span>{/if}
                   <span class="gnum gnum--green">0</span>
-                  {#if winningNumber === 0}<span class="dolly"></span>{/if}
+                  {#if fireMap.has(0)}<span class="fire-tag tabular">×{fireMap.get(0)}</span>{/if}
+                  {#if winningNumber === 0}<span class="win-ring"></span>{/if}
                   {#if betAmountMap.has('straight-0')}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get('straight-0')!} size="sm" winning={winningSpotSet.has('straight-0')} />
@@ -524,10 +605,18 @@
                         data-straight-id="straight-{num}"
                         class="gcell gcell--num"
                         class:gcell--hl={highlightedNumbers.has(num)}
+                        class:gcell--fire={fireMap.has(num)}
                         class:gcell--win={winningNumber === num}
                       >
                         <span class="gnum gnum--{color}">{num}</span>
-                        {#if winningNumber === num}<span class="dolly"></span>{/if}
+                        {#if fireMap.has(num)}
+                          <span class="fire-tag tabular">×{fireMap.get(num)}</span>
+                        {:else if hotNumberSet.has(num)}
+                          <span class="temp-mark temp-mark--hot" aria-hidden="true">🔥</span>
+                        {:else if coldNumberSet.has(num)}
+                          <span class="temp-mark temp-mark--cold" aria-hidden="true">❄️</span>
+                        {/if}
+                        {#if winningNumber === num}<span class="win-ring"></span>{/if}
                       </div>
                     {/each}
                   {/each}
@@ -578,6 +667,9 @@
                     aria-label="Columna {colIdx} (2to1)"
                   >
                     <span class="out-label">2to1</span>
+                    {#if getOutsideStatPct(spotId) !== null}
+                      <span class="map-pct map-pct--corner tabular">{Math.round(getOutsideStatPct(spotId)!)}%</span>
+                    {/if}
                     {#if betAmountMap.has(spotId)}
                       <span class="placed-chip">
                         <CasinoChip value={betAmountMap.get(spotId)!} size="sm" winning={winningSpotSet.has(spotId)} />
@@ -608,6 +700,9 @@
                   oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
                 >
                   <span class="out-label">{dozen.label}</span>
+                  {#if getOutsideStatPct(dozen.id) !== null}
+                    <span class="map-pct map-pct--corner tabular">{Math.round(getOutsideStatPct(dozen.id)!)}%</span>
+                  {/if}
                   {#if betAmountMap.has(dozen.id)}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get(dozen.id)!} size="sm" winning={winningSpotSet.has(dozen.id)} />
@@ -642,6 +737,9 @@
                   oncontextmenu={(e) => handleSpotContext(e, outside.id)}
                 >
                   <span class="out-label">{outside.label}</span>
+                  {#if getOutsideStatPct(outside.id) !== null}
+                    <span class="map-pct map-pct--corner tabular">{Math.round(getOutsideStatPct(outside.id)!)}%</span>
+                  {/if}
                   {#if betAmountMap.has(outside.id)}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get(outside.id)!} size="sm" winning={winningSpotSet.has(outside.id)} />
@@ -672,6 +770,7 @@
                 data-straight-id="straight-0"
                 class="gcell gcell--zero v-zero-cap"
                 class:gcell--hl={highlightedNumbers.has(0)}
+                class:gcell--fire={fireMap.has(0)}
                 class:gcell--win={winningNumber === 0}
                 {disabled}
                 onpointerenter={(e) => handlePointerEnter(e, 'straight-0')}
@@ -680,8 +779,10 @@
                 oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
                 aria-label="Pleno 0"
               >
+                {#if hasMapStats}<span class="map-pct tabular">{Math.round(statistics.zeroPct)}%</span>{/if}
                 <span class="gnum gnum--green">0</span>
-                {#if winningNumber === 0}<span class="dolly"></span>{/if}
+                {#if fireMap.has(0)}<span class="fire-tag tabular">×{fireMap.get(0)}</span>{/if}
+                {#if winningNumber === 0}<span class="win-ring"></span>{/if}
                 {#if betAmountMap.has('straight-0')}
                   <span class="placed-chip">
                     <CasinoChip value={betAmountMap.get('straight-0')!} size="sm" winning={winningSpotSet.has('straight-0')} />
@@ -695,6 +796,7 @@
                 data-straight-id="straight-00"
                 class="gcell gcell--zero v-zero-cap"
                 class:gcell--hl={highlightedNumbers.has('00')}
+                class:gcell--fire={fireMap.has('00')}
                 class:gcell--win={winningNumber === '00'}
                 {disabled}
                 onpointerenter={(e) => handlePointerEnter(e, 'straight-00')}
@@ -703,8 +805,10 @@
                 oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
                 aria-label="Pleno 00"
               >
+                {#if hasMapStats}<span class="map-pct tabular">{Math.round(statistics.doubleZeroPct)}%</span>{/if}
                 <span class="gnum gnum--green">00</span>
-                {#if winningNumber === '00'}<span class="dolly"></span>{/if}
+                {#if fireMap.has('00')}<span class="fire-tag tabular">×{fireMap.get('00')}</span>{/if}
+                {#if winningNumber === '00'}<span class="win-ring"></span>{/if}
                 {#if betAmountMap.has('straight-00')}
                   <span class="placed-chip">
                     <CasinoChip value={betAmountMap.get('straight-00')!} size="sm" winning={winningSpotSet.has('straight-00')} />
@@ -760,6 +864,9 @@
                   {#if outside.label}
                     <span class="v-rot-label">{outside.label}</span>
                   {/if}
+                  {#if getOutsideStatPct(outside.id) !== null}
+                    <span class="map-pct map-pct--side tabular">{Math.round(getOutsideStatPct(outside.id)!)}%</span>
+                  {/if}
                   {#if betAmountMap.has(outside.id)}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get(outside.id)!} size="sm" winning={winningSpotSet.has(outside.id)} />
@@ -789,6 +896,9 @@
                   oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
                 >
                   <span class="v-rot-label">{dozen.label}</span>
+                  {#if getOutsideStatPct(dozen.id) !== null}
+                    <span class="map-pct map-pct--side tabular">{Math.round(getOutsideStatPct(dozen.id)!)}%</span>
+                  {/if}
                   {#if betAmountMap.has(dozen.id)}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get(dozen.id)!} size="sm" winning={winningSpotSet.has(dozen.id)} />
@@ -808,10 +918,18 @@
                       data-straight-id="straight-{num}"
                       class="gcell gcell--num v-num-cell"
                       class:gcell--hl={highlightedNumbers.has(num)}
+                      class:gcell--fire={fireMap.has(num)}
                       class:gcell--win={winningNumber === num}
                     >
                       <span class="gnum gnum--{color}">{num}</span>
-                      {#if winningNumber === num}<span class="dolly"></span>{/if}
+                      {#if fireMap.has(num)}
+                        <span class="fire-tag tabular">×{fireMap.get(num)}</span>
+                      {:else if hotNumberSet.has(num)}
+                        <span class="temp-mark temp-mark--hot" aria-hidden="true">🔥</span>
+                      {:else if coldNumberSet.has(num)}
+                        <span class="temp-mark temp-mark--cold" aria-hidden="true">❄️</span>
+                      {/if}
+                      {#if winningNumber === num}<span class="win-ring"></span>{/if}
                     </div>
                   {/each}
                 {/each}
@@ -861,6 +979,9 @@
                   oncontextmenu={(e) => handleSpotContext(e, spotId)}
                 >
                   <span class="out-label">2to1</span>
+                  {#if getOutsideStatPct(spotId) !== null}
+                    <span class="map-pct map-pct--top tabular">{Math.round(getOutsideStatPct(spotId)!)}%</span>
+                  {/if}
                   {#if betAmountMap.has(spotId)}
                     <span class="placed-chip">
                       <CasinoChip value={betAmountMap.get(spotId)!} size="sm" winning={winningSpotSet.has(spotId)} />
@@ -1108,6 +1229,90 @@
   .gcell--hl {
     background: rgba(255, 202, 84, 0.24) !important;
     box-shadow: inset 0 0 16px rgba(255, 196, 68, 0.42);
+  }
+
+  .gcell--fire {
+    background: radial-gradient(circle at 50% 60%, rgba(255, 118, 22, 0.34), rgba(60, 14, 4, 0.85)) !important;
+    box-shadow:
+      inset 0 0 0 2px #ff851b,
+      inset 0 0 18px rgba(255, 128, 24, 0.65),
+      0 0 12px rgba(255, 108, 18, 0.45);
+    z-index: 1;
+  }
+
+  .fire-tag {
+    position: absolute;
+    bottom: 1px;
+    right: 2px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, #ffb830, #cc4208);
+    color: #fffef5;
+    font-size: 8px;
+    font-weight: 800;
+    line-height: 1.25;
+    pointer-events: none;
+    z-index: 3;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  }
+
+  .temp-mark {
+    position: absolute;
+    bottom: 1px;
+    right: 2px;
+    font-size: 9px;
+    line-height: 1;
+    pointer-events: none;
+    opacity: 0.9;
+  }
+
+  .map-pct {
+    position: absolute;
+    top: 2px;
+    left: 3px;
+    font-size: 8px;
+    font-weight: 700;
+    color: rgba(226, 232, 240, 0.72);
+    line-height: 1;
+    pointer-events: none;
+  }
+
+  .map-pct--corner {
+    top: 3px;
+    left: auto;
+    right: 4px;
+  }
+
+  .map-pct--side {
+    top: auto;
+    bottom: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 7.5px;
+  }
+
+  .map-pct--top {
+    top: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  /* Bright yellow winning circle ring matching Playtech Live (0:32-0:36) */
+  .win-ring {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 30px;
+    height: 30px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 2.5px solid #ffeb3b;
+    box-shadow:
+      0 0 14px rgba(255, 235, 59, 0.95),
+      inset 0 0 10px rgba(255, 235, 59, 0.45);
+    pointer-events: none;
+    z-index: 10;
+    animation: pulseGold 0.95s ease-in-out infinite;
   }
 
   .gcell--win {

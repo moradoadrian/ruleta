@@ -20,6 +20,8 @@ export function computeStatistics(history: readonly SpinOutcome[]): GameStatisti
   let redCount = 0;
   let blackCount = 0;
   let greenCount = 0;
+  let zeroCount = 0;
+  let doubleZeroCount = 0;
   let evenCount = 0;
   let oddCount = 0;
   let lowCount = 0;
@@ -34,7 +36,11 @@ export function computeStatistics(history: readonly SpinOutcome[]): GameStatisti
 
     if (outcome.color === 'red') redCount += 1;
     else if (outcome.color === 'black') blackCount += 1;
-    else greenCount += 1;
+    else {
+      greenCount += 1;
+      if (n === 0) zeroCount += 1;
+      else doubleZeroCount += 1;
+    }
 
     if (isEvenNumber(n)) evenCount += 1;
     if (isOddNumber(n)) oddCount += 1;
@@ -68,7 +74,7 @@ export function computeStatistics(history: readonly SpinOutcome[]): GameStatisti
       : [...frequencies]
           .filter((f) => f.count > 0)
           .sort((a, b) => b.count - a.count)
-          .slice(0, 5);
+          .slice(0, 6);
 
   const coldNumbers =
     totalSpins === 0
@@ -82,9 +88,13 @@ export function computeStatistics(history: readonly SpinOutcome[]): GameStatisti
     redCount,
     blackCount,
     greenCount,
+    zeroCount,
+    doubleZeroCount,
     redPct: pct(redCount, totalSpins),
     blackPct: pct(blackCount, totalSpins),
     greenPct: pct(greenCount, totalSpins),
+    zeroPct: pct(zeroCount, totalSpins),
+    doubleZeroPct: pct(doubleZeroCount, totalSpins),
     evenCount,
     oddCount,
     evenPct: pct(evenCount, totalSpins),
@@ -94,7 +104,17 @@ export function computeStatistics(history: readonly SpinOutcome[]): GameStatisti
     lowPct: pct(lowCount, totalSpins),
     highPct: pct(highCount, totalSpins),
     dozenCounts,
+    dozenPcts: [
+      pct(dozenCounts[0], totalSpins),
+      pct(dozenCounts[1], totalSpins),
+      pct(dozenCounts[2], totalSpins),
+    ],
     columnCounts,
+    columnPcts: [
+      pct(columnCounts[0], totalSpins),
+      pct(columnCounts[1], totalSpins),
+      pct(columnCounts[2], totalSpins),
+    ],
     frequencies,
     hotNumbers,
     coldNumbers,

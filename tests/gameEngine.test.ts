@@ -99,4 +99,53 @@ describe('RouletteEngine Core Lifecycle & Bankroll Integrity (Double-Zero)', () 
       expect(idx).toBeLessThan(38);
     }
   });
+
+  it('supports atomic Racetrack neighbor bets, Favorite batches, and insufficientFunds flag', () => {
+    const engine = new RouletteEngine({ initialBalance: 100 });
+    const res = engine.placeNeighborBet(31, 2, 10); // 5 numbers * 10 = 50
+    expect(res.ok).toBe(true);
+    expect(engine.getSnapshot().totalBet).toBe(50);
+    expect(engine.getSnapshot().activeBets).toHaveLength(5);
+
+    // Insufficient balance triggers insufficientFunds flag for modal dialog
+    const tooMuch = engine.applyBetBatch([
+      { spotId: 'red', amount: 40 },
+      { spotId: 'even', amount: 40 },
+    ]);
+    expect(tooMuch.ok).toBe(false);
+    expect(tooMuch.insufficientFunds).toBe(true);
+
+    // Undo removes entire neighbor bet atomically
+    expect(engine.undo().ok).toBe(true);
+    expect(engine.getSnapshot().totalBet).toBe(0);
+    expect(engine.getSnapshot().balance).toBe(100);
+  });
+
+  it('applies Fire Blaze bonus multipliers to inside direct bets when enabled', () => {
+    const winIdx = getPocketIndex(20);
+    // Sequence: [winningIdx=winIdx, countOffset=0 (-> 2 numbers), fire1Idx=winIdx, mult1Idx=2 (-> 100x), fire2Idx=0, mult2Idx=0 (-> 50x)]
+    const engine = new RouletteEngine({
+      initialBalance: 1000,
+      fireBlazeEnabled: true,
+      rng: new SequenceRandomSource([winIdx, 0, winIdx, 2, 0, 0]),
+    });
+
+    engine.placeBet('straight-20', 10);
+    engine.placeBet('black', 100); // 20 is black; outside bets stay 1:1 even on Fire Blaze
+
+    const started = engine.startSpin();
+    expect(started.ok).toBe(true);
+    if (started.ok) {
+      expect(started.spin.fireBlazeNumbers).toHaveLength(2);
+      expect(started.spin.fireBlazeNumbers[0]).toEqual({ number: 20, multiplier: 100 });
+    }
+
+    const settled = engine.completeSpin();
+    expect(settled.ok).toBe(true);
+    if (settled.ok) {
+      expect(settled.outcome.fireBlazeHitMultiplier).toBe(100);
+      // straight-20: 10 * 100 + 10 = 1010; black: 100 * 1 + 100 = 200 => totalReturn = 1210
+      expect(settled.outcome.totalReturn).toBe(1210);
+    }
+  });
 });

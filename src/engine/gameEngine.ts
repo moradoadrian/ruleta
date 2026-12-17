@@ -7,18 +7,23 @@ import {
   type ActionResult,
   type ChipDenomination,
   type EngineSnapshot,
+  type FireBlazeNumber,
   type GamePhase,
   type PendingSpin,
   type PlacedBet,
+  type PocketNumber,
   type SpinOutcome,
 } from './types';
-import { getPocketByIndex, getPocketColor } from './wheelLayout';
+import { getPocketByIndex, getPocketColor, getWheelNeighbors, POCKET_COUNT } from './wheelLayout';
+
+const FIRE_BLAZE_MULTIPLIERS = [50, 75, 100, 150, 200, 250, 500] as const;
 
 export interface EngineOptions {
   readonly initialBalance?: number;
   readonly tableMaxBet?: number;
   readonly rng?: RandomSource;
   readonly maxHistory?: number;
+  readonly fireBlazeEnabled?: boolean;
 }
 
 type EngineListener = (snapshot: EngineSnapshot) => void;
@@ -35,6 +40,7 @@ export class RouletteEngine {
   private readonly maxHistory: number;
   private readonly rng: RandomSource;
 
+  private fireBlazeEnabled: boolean;
   private phase: GamePhase = 'betting';
   private selectedChip: ChipDenomination = 25;
   private bets = new Map<string, number>();
@@ -51,8 +57,9 @@ export class RouletteEngine {
     this.initialBalance = options.initialBalance ?? 5000;
     this.balance = this.initialBalance;
     this.tableMaxBet = options.tableMaxBet ?? 50000;
-    this.maxHistory = options.maxHistory ?? 200;
+    this.maxHistory = options.maxHistory ?? 300;
     this.rng = options.rng ?? new CryptoRandomSource();
+    this.fireBlazeEnabled = options.fireBlazeEnabled ?? false;
   }
 
   subscribe(listener: EngineListener): () => void {
@@ -75,7 +82,7 @@ export class RouletteEngine {
       bets: new Map(this.bets),
       balance: this.balance,
     });
-    if (this.undoStack.length > 50) {
+    if (this.undoStack.length > 60) {
       this.undoStack.shift();
     }
   }
@@ -94,6 +101,26 @@ export class RouletteEngine {
       this.phase = 'betting';
     }
     return true;
+  }
+
+  private drawFireBlazeNumbers(): FireBlazeNumber[] {
+    if (!this.fireBlazeEnabled) return [];
+    // Between 2 and 5 unique pockets in flames (like Mega Fire Blaze Roulette)
+    const count = 2 + this.rng.nextInt(4);
+    const chosen = new Set<number>();
+    const results: FireBlazeNumber[] = [];
+
+    while (chosen.size < count) {
+      const idx = this.rng.nextInt(POCKET_COUNT);
+      if (chosen.has(idx)) continue;
+      chosen.add(idx);
+      const multIdx = this.rng.nextInt(FIRE_BLAZE_MULTIPLIERS.length);
+      results.push({
+        number: getPocketByIndex(idx),
+        multiplier: FIRE_BLAZE_MULTIPLIERS[multIdx] ?? 50,
+      });
+    }
+    return results;
   }
 
   getSnapshot(): EngineSnapshot {
@@ -123,12 +150,22 @@ export class RouletteEngine {
         totalBet <= this.balance &&
         totalBet * 2 <= this.tableMaxBet,
       canSpin: this.phase !== 'spinning' && totalBet > 0,
+      fireBlazeEnabled: this.fireBlazeEnabled,
       pendingSpin: this.pendingSpin,
       lastOutcome: this.lastOutcome,
       history: this.history,
       statistics: computeStatistics(this.history),
       tableMaxBet: this.tableMaxBet,
     };
+  }
+
+  setFireBlazeEnabled(enabled: boolean): ActionResult {
+    if (this.phase === 'spinning') {
+      return { ok: false, error: 'Espera a que termine el giro actual.' };
+    }
+    this.fireBlazeEnabled = enabled;
+    this.emit();
+    return { ok: true };
   }
 
   selectChip(denomination: ChipDenomination): ActionResult {
@@ -142,7 +179,7 @@ export class RouletteEngine {
 
   placeBet(spotId: string, amount: number = this.selectedChip): ActionResult {
     if (!this.ensureBettingPhase()) {
-      return { ok: false, error: 'No se pueden modificar apuestas durante el giro.' };
+      return { ok: false, error: 'Se cerraron las apuestas durante el giro.' };
     }
     if (!isValidBetSpot(spotId)) {
       return { ok: false, error: 'Posición de apuesta inválida.' };
@@ -151,18 +188,86 @@ export class RouletteEngine {
       return { ok: false, error: 'El monto de apuesta debe ser un entero positivo.' };
     }
     if (amount > this.balance) {
-      return { ok: false, error: 'Saldo insuficiente para esta ficha.' };
+      return { ok: false, error: 'No tiene saldo suficiente.', insufficientFunds: true };
     }
     if (this.getTotalBet() + amount > this.tableMaxBet) {
       return {
         ok: false,
-        error: `Límite máximo de mesa alcanzado (${this.tableMaxBet.toLocaleString('es-ES')}).`,
+        error: `Límite máximo de mesa alcanzado ($${this.tableMaxBet.toLocaleString('es-ES')}).`,
       };
     }
 
     this.pushUndo();
     this.balance -= amount;
     this.bets.set(spotId, (this.bets.get(spotId) ?? 0) + amount);
+    this.emit();
+    return { ok: true };
+  }
+
+  /**
+   * Places chips atomically on `centerPocket` and its `radius` physical wheel neighbors on each side.
+   */
+  placeNeighborBet(
+    centerPocket: PocketNumber,
+    radius: number = 2,
+    chipAmount: number = this.selectedChip,
+  ): ActionResult {
+    if (!this.ensureBettingPhase()) {
+      return { ok: false, error: 'Se cerraron las apuestas durante el giro.' };
+    }
+    const neighbors = getWheelNeighbors(centerPocket, radius);
+    const totalCost = neighbors.length * chipAmount;
+
+    if (totalCost > this.balance) {
+      return {
+        ok: false,
+        error: `Necesitas $${totalCost.toLocaleString('es-ES')} para apostar ${neighbors.length} vecinos.`,
+        insufficientFunds: true,
+      };
+    }
+    if (this.getTotalBet() + totalCost > this.tableMaxBet) {
+      return { ok: false, error: 'La apuesta de vecinos excede el límite de mesa.' };
+    }
+
+    this.pushUndo();
+    for (const pocket of neighbors) {
+      const spotId = `straight-${pocket}`;
+      this.bets.set(spotId, (this.bets.get(spotId) ?? 0) + chipAmount);
+    }
+    this.balance -= totalCost;
+    this.emit();
+    return { ok: true };
+  }
+
+  /**
+   * Applies a saved favorite bet batch atomically.
+   */
+  applyBetBatch(batch: readonly PlacedBet[]): ActionResult {
+    if (!this.ensureBettingPhase()) {
+      return { ok: false, error: 'Se cerraron las apuestas durante el giro.' };
+    }
+    if (batch.length === 0) {
+      return { ok: false, error: 'La jugada favorita está vacía.' };
+    }
+    let totalCost = 0;
+    for (const item of batch) {
+      if (!isValidBetSpot(item.spotId) || !Number.isInteger(item.amount) || item.amount <= 0) {
+        return { ok: false, error: 'Jugada favorita inválida.' };
+      }
+      totalCost += item.amount;
+    }
+    if (totalCost > this.balance) {
+      return { ok: false, error: 'No tiene saldo suficiente para esta jugada.', insufficientFunds: true };
+    }
+    if (this.getTotalBet() + totalCost > this.tableMaxBet) {
+      return { ok: false, error: 'Esta jugada excede el límite máximo de mesa.' };
+    }
+
+    this.pushUndo();
+    for (const item of batch) {
+      this.bets.set(item.spotId, (this.bets.get(item.spotId) ?? 0) + item.amount);
+    }
+    this.balance -= totalCost;
     this.emit();
     return { ok: true };
   }
@@ -233,7 +338,11 @@ export class RouletteEngine {
     const currentRefund = this.getTotalBet();
     const repeatCost = this.lastRoundBets.reduce((sum, b) => sum + b.amount, 0);
     if (repeatCost > this.balance + currentRefund) {
-      return { ok: false, error: 'Saldo insuficiente para repetir la apuesta anterior.' };
+      return {
+        ok: false,
+        error: 'No tiene saldo suficiente para repetir la apuesta anterior.',
+        insufficientFunds: true,
+      };
     }
     if (repeatCost > this.tableMaxBet) {
       return { ok: false, error: 'La apuesta anterior excede el límite de mesa.' };
@@ -259,7 +368,11 @@ export class RouletteEngine {
       return { ok: false, error: 'Coloca al menos una apuesta antes de duplicar.' };
     }
     if (currentTotal > this.balance) {
-      return { ok: false, error: 'Saldo insuficiente para duplicar las apuestas.' };
+      return {
+        ok: false,
+        error: 'No tiene saldo suficiente para duplicar las apuestas.',
+        insufficientFunds: true,
+      };
     }
     if (currentTotal * 2 > this.tableMaxBet) {
       return { ok: false, error: 'Duplicar excedería el límite máximo de mesa.' };
@@ -275,8 +388,8 @@ export class RouletteEngine {
   }
 
   /**
-   * Determines the winning pocket immediately via the independent CSPRNG,
-   * locking bets before the visual animation begins.
+   * Determines the winning pocket (and optional Fire Blaze numbers) immediately
+   * via the independent CSPRNG before the visual animation begins.
    */
   startSpin(): { ok: true; spin: PendingSpin } | { ok: false; error: string } {
     if (this.phase === 'spinning') {
@@ -297,6 +410,7 @@ export class RouletteEngine {
     const pocketIndex = drawRandomPocketIndex(this.rng);
     const winningNumber = getPocketByIndex(pocketIndex);
     const color = getPocketColor(winningNumber);
+    const fireBlazeNumbers = this.drawFireBlazeNumbers();
     this.spinCounter += 1;
 
     const pending: PendingSpin = {
@@ -305,6 +419,7 @@ export class RouletteEngine {
       color,
       pocketIndex,
       totalStake,
+      fireBlazeNumbers,
     };
 
     this.pendingSpin = pending;
@@ -314,10 +429,6 @@ export class RouletteEngine {
     return { ok: true, spin: pending };
   }
 
-  /**
-   * Called once the wheel/ball animation settles in the predetermined pocket.
-   * Credits payouts, updates history & statistics, and transitions to payout phase.
-   */
   completeSpin(): { ok: true; outcome: SpinOutcome } | { ok: false; error: string } {
     if (this.phase !== 'spinning' || !this.pendingSpin) {
       return { ok: false, error: 'No hay un giro activo por completar.' };
@@ -328,7 +439,16 @@ export class RouletteEngine {
       activeBets.push({ spotId, amount });
     }
 
-    const settlement = settleRound(activeBets, this.pendingSpin.winningNumber);
+    const matchedFire =
+      this.pendingSpin.fireBlazeNumbers.find(
+        (fb) => fb.number === this.pendingSpin!.winningNumber,
+      ) ?? null;
+
+    const settlement = settleRound(
+      activeBets,
+      this.pendingSpin.winningNumber,
+      matchedFire?.multiplier ?? null,
+    );
     this.balance += settlement.totalReturn;
 
     const outcome: SpinOutcome = {
@@ -342,6 +462,8 @@ export class RouletteEngine {
       netProfit: settlement.netProfit,
       settlements: settlement.settlements,
       winningSpotIds: settlement.winningSpotIds,
+      fireBlazeNumbers: this.pendingSpin.fireBlazeNumbers,
+      fireBlazeHitMultiplier: matchedFire?.multiplier ?? null,
     };
 
     this.history = [outcome, ...this.history].slice(0, this.maxHistory);
@@ -355,9 +477,6 @@ export class RouletteEngine {
     return { ok: true, outcome };
   }
 
-  /**
-   * Replenishes virtual credits (demo/entertainment credits only).
-   */
   refillCredits(amount: number = this.initialBalance): ActionResult {
     if (this.phase === 'spinning') {
       return { ok: false, error: 'Espera a que finalice el giro.' };

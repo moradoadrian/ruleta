@@ -1,18 +1,26 @@
 <script lang="ts">
   import { BET_CATALOG, PAYOUT_MULTIPLIERS } from '../engine/betCatalog';
   import { getPotentialPayout } from '../engine/payoutCalculator';
-  import type { GameStatistics, PlacedBet, SpinOutcome } from '../engine/types';
+  import type { FavoriteBetPreset, GameStatistics, PlacedBet, SpinOutcome } from '../engine/types';
+  import WheelStatsChart from './WheelStatsChart.svelte';
 
   interface Props {
     open: boolean;
-    initialTab?: 'bets' | 'stats' | 'payouts';
+    initialTab?: 'bets' | 'stats' | 'favorites' | 'payouts';
     activeBets: readonly PlacedBet[];
     totalBet: number;
     history: readonly SpinOutcome[];
     statistics: GameStatistics;
+    showMapStats: boolean;
+    fireBlazeEnabled: boolean;
+    favorites: readonly FavoriteBetPreset[];
     isSpinning: boolean;
     onClose: () => void;
     onRemoveBet: (spotId: string) => void;
+    onToggleMapStats: () => void;
+    onApplyFavorite: (bets: readonly PlacedBet[]) => void;
+    onSaveFavorite: () => void;
+    onDeleteFavorite: (id: string) => void;
   }
 
   let {
@@ -22,12 +30,19 @@
     totalBet,
     history,
     statistics,
+    showMapStats,
+    fireBlazeEnabled,
+    favorites,
     isSpinning,
     onClose,
     onRemoveBet,
+    onToggleMapStats,
+    onApplyFavorite,
+    onSaveFavorite,
+    onDeleteFavorite,
   }: Props = $props();
 
-  let activeTab = $state<'bets' | 'stats' | 'payouts'>('bets');
+  let activeTab = $state<'bets' | 'stats' | 'favorites' | 'payouts'>('bets');
 
   $effect(() => {
     if (open) {
@@ -36,6 +51,39 @@
   });
 
   const maxFreq = $derived(Math.max(1, ...statistics.frequencies.map((f) => f.count)));
+
+  const BUILTIN_FAVORITES: readonly FavoriteBetPreset[] = [
+    {
+      id: 'builtin-zeros',
+      name: 'Vecinos del 0 y 00',
+      bets: [
+        { spotId: 'straight-0', amount: 10 },
+        { spotId: 'straight-00', amount: 10 },
+        { spotId: 'split-0-00', amount: 10 },
+        { spotId: 'straight-2', amount: 5 },
+        { spotId: 'straight-28', amount: 5 },
+        { spotId: 'straight-1', amount: 5 },
+        { spotId: 'straight-27', amount: 5 },
+      ],
+    },
+    {
+      id: 'builtin-corners',
+      name: 'Cuadros Centrales + Ceros',
+      bets: [
+        { spotId: 'corner-14-15-17-18', amount: 25 },
+        { spotId: 'corner-19-20-22-23', amount: 25 },
+        { spotId: 'basket-0-00-1-2-3', amount: 25 },
+      ],
+    },
+    {
+      id: 'builtin-dozens',
+      name: 'Doble Docena (1-24)',
+      bets: [
+        { spotId: 'dozen-1', amount: 50 },
+        { spotId: 'dozen-2', amount: 50 },
+      ],
+    },
+  ];
 
   const PAYOUT_GUIDE = [
     { name: 'Pleno', desc: '1 número exacto (0, 00 ó 1–36)', ratio: `${PAYOUT_MULTIPLIERS.straight}:1`, prob: '2.63%' },
@@ -47,13 +95,17 @@
     { name: 'Docena / Columna (2to1)', desc: '12 números', ratio: `${PAYOUT_MULTIPLIERS.dozen}:1`, prob: '31.58%' },
     { name: 'Rojo / Negro / Par / Impar / 1-18 / 19-36', desc: '18 números (pierden con 0 y 00)', ratio: `${PAYOUT_MULTIPLIERS.red}:1`, prob: '47.37%' },
   ] as const;
+
+  function presetCost(bets: readonly PlacedBet[]): number {
+    return bets.reduce((sum, b) => sum + b.amount, 0);
+  }
 </script>
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="drawer-backdrop" onclick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-    <aside class="drawer" aria-label="Panel de apuestas y estadísticas">
+    <aside class="drawer" aria-label="Panel de apuestas, estadísticas y favoritas">
       <header class="drawer-header">
         <div class="drawer-tabs" role="tablist">
           <button
@@ -80,6 +132,16 @@
             type="button"
             role="tab"
             class="tab-btn"
+            class:tab-btn--active={activeTab === 'favorites'}
+            aria-selected={activeTab === 'favorites'}
+            onclick={() => (activeTab = 'favorites')}
+          >
+            ★ Favoritas
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
             class:tab-btn--active={activeTab === 'payouts'}
             aria-selected={activeTab === 'payouts'}
             onclick={() => (activeTab = 'payouts')}
@@ -95,7 +157,7 @@
           {#if activeBets.length === 0}
             <div class="empty-state">
               <p>No hay apuestas activas en la mesa.</p>
-              <span>Selecciona una ficha y toca cualquier número, línea o cruce del tapete (incluyendo 0 y 00).</span>
+              <span>Toca o desliza el dedo sobre el tapete (o abre la pista Vecinos) para colocar fichas.</span>
             </div>
           {:else}
             <div class="bets-summary-head tabular">
@@ -110,7 +172,7 @@
                   <div class="bet-item__info">
                     <span class="bet-item__title">{spot.label}</span>
                     <span class="bet-item__meta">
-                      Paga {spot.payoutMultiplier}:1 · Retorno potencial ${potential.totalReturn.toLocaleString('es-ES')}
+                      Paga {spot.payoutMultiplier}:1 · Retorno base ${potential.totalReturn.toLocaleString('es-ES')}
                     </span>
                   </div>
                   <div class="bet-item__right">
@@ -131,28 +193,33 @@
             </ul>
           {/if}
         {:else if activeTab === 'stats'}
+          <!-- Playtech Live Style Map Stats Toggle -->
+          <div class="map-toggle-row">
+            <span>Mostrar las estadísticas en el mapa</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showMapStats}
+              class="switch-btn"
+              class:switch-btn--on={showMapStats}
+              onclick={onToggleMapStats}
+              aria-label="Mostrar estadísticas en el mapa"
+            >
+              <span class="switch-knob"></span>
+            </button>
+          </div>
+
           {#if statistics.totalSpins === 0}
             <div class="empty-state">
               <p>Sin giros registrados aún.</p>
-              <span>Las estadísticas de color, paridad, frecuencias (0, 00, 1–36) y números calientes aparecerán tras el primer giro.</span>
+              <span>La gráfica circular de ruleta, porcentajes en el mapa y números calientes/fríos aparecerán tras el primer giro.</span>
             </div>
           {:else}
+            <!-- Circular 38-Pocket Distribution Wheel Chart (matching 0:56 of video) -->
+            <WheelStatsChart {statistics} />
+
+            <!-- Even / Odd & Low / High -->
             <section class="stats-section">
-              <h3 class="stats-heading">Distribución ({statistics.totalSpins} giros)</h3>
-
-              <div class="stat-group">
-                <div class="stat-labels tabular">
-                  <span class="lbl-red">Rojo {statistics.redPct}% ({statistics.redCount})</span>
-                  <span class="lbl-green">0/00: {statistics.greenPct}%</span>
-                  <span class="lbl-black">Negro {statistics.blackPct}% ({statistics.blackCount})</span>
-                </div>
-                <div class="ratio-bar">
-                  <span class="bar-red" style:width="{statistics.redPct}%"></span>
-                  <span class="bar-green" style:width="{statistics.greenPct}%"></span>
-                  <span class="bar-black" style:width="{statistics.blackPct}%"></span>
-                </div>
-              </div>
-
               <div class="stat-group">
                 <div class="stat-labels tabular">
                   <span>Par {statistics.evenPct}% ({statistics.evenCount})</span>
@@ -176,47 +243,23 @@
               </div>
 
               <div class="mini-grid tabular">
-                <div class="mini-card"><span>1-12</span><strong>{statistics.dozenCounts[0]}</strong></div>
-                <div class="mini-card"><span>13-24</span><strong>{statistics.dozenCounts[1]}</strong></div>
-                <div class="mini-card"><span>25-36</span><strong>{statistics.dozenCounts[2]}</strong></div>
-                <div class="mini-card"><span>Col 1</span><strong>{statistics.columnCounts[0]}</strong></div>
-                <div class="mini-card"><span>Col 2</span><strong>{statistics.columnCounts[1]}</strong></div>
-                <div class="mini-card"><span>Col 3</span><strong>{statistics.columnCounts[2]}</strong></div>
+                <div class="mini-card"><span>1-12</span><strong>{statistics.dozenPcts[0]}%</strong></div>
+                <div class="mini-card"><span>13-24</span><strong>{statistics.dozenPcts[1]}%</strong></div>
+                <div class="mini-card"><span>25-36</span><strong>{statistics.dozenPcts[2]}%</strong></div>
+                <div class="mini-card"><span>Col 1</span><strong>{statistics.columnPcts[0]}%</strong></div>
+                <div class="mini-card"><span>Col 2</span><strong>{statistics.columnPcts[1]}%</strong></div>
+                <div class="mini-card"><span>Col 3</span><strong>{statistics.columnPcts[2]}%</strong></div>
               </div>
             </section>
 
+            <!-- 38-Pocket Frequency Heatmap -->
             <section class="stats-section">
-              <div class="hot-cold-row">
-                <div>
-                  <h3 class="stats-heading">Calientes</h3>
-                  <div class="pill-row">
-                    {#each statistics.hotNumbers as item}
-                      <span class="stat-pill stat-pill--{item.color} tabular">
-                        {item.number} <small>×{item.count}</small>
-                      </span>
-                    {/each}
-                  </div>
-                </div>
-                <div>
-                  <h3 class="stats-heading">Fríos</h3>
-                  <div class="pill-row">
-                    {#each statistics.coldNumbers as item}
-                      <span class="stat-pill stat-pill--{item.color} tabular">
-                        {item.number} <small>×{item.count}</small>
-                      </span>
-                    {/each}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section class="stats-section">
-              <h3 class="stats-heading">Frecuencia de las 38 casillas (0 · 00 · 1–36)</h3>
+              <h3 class="stats-heading">Frecuencia de las 38 casillas</h3>
               <div class="freq-grid tabular">
                 {#each statistics.frequencies as f}
                   <div
                     class="freq-cell freq-cell--{f.color}"
-                    style:opacity={f.count === 0 ? 0.4 : 0.65 + (f.count / maxFreq) * 0.35}
+                    style:opacity={f.count === 0 ? 0.38 : 0.65 + (f.count / maxFreq) * 0.35}
                     title="Casilla {f.number}: {f.count} veces ({f.percentage}%)"
                   >
                     <span class="freq-num">{f.number}</span>
@@ -226,14 +269,20 @@
               </div>
             </section>
 
+            <!-- Recent Spin History -->
             <section class="stats-section">
-              <h3 class="stats-heading">Historial reciente</h3>
+              <h3 class="stats-heading">Últimos resultados</h3>
               <ul class="history-list tabular">
                 {#each history.slice(0, 30) as spin (spin.spinId)}
                   <li class="history-item">
                     <span class="hist-badge hist-badge--{spin.color}">{spin.winningNumber}</span>
-                    <span class="hist-id">Giro #{spin.spinId}</span>
-                    <span class="hist-stake">Apuesta: ${spin.totalStake.toLocaleString('es-ES')}</span>
+                    <span class="hist-id">
+                      #{spin.spinId}
+                      {#if spin.fireBlazeHitMultiplier}
+                        <em class="hist-fire">🔥×{spin.fireBlazeHitMultiplier}</em>
+                      {/if}
+                    </span>
+                    <span class="hist-stake">${spin.totalStake.toLocaleString('es-ES')}</span>
                     <span class="hist-net" class:hist-net--pos={spin.netProfit > 0} class:hist-net--neg={spin.netProfit < 0}>
                       {spin.netProfit >= 0 ? `+$${spin.netProfit.toLocaleString('es-ES')}` : `-$${Math.abs(spin.netProfit).toLocaleString('es-ES')}`}
                     </span>
@@ -242,11 +291,84 @@
               </ul>
             </section>
           {/if}
+        {:else if activeTab === 'favorites'}
+          <section class="stats-section">
+            <div class="fav-save-box">
+              <div>
+                <strong>Guardar mesa actual</strong>
+                <p>Guarda tu combinación activa para repetirla con un solo toque.</p>
+              </div>
+              <button
+                type="button"
+                class="fav-save-btn"
+                disabled={isSpinning || activeBets.length === 0}
+                onclick={onSaveFavorite}
+              >
+                + Guardar
+              </button>
+            </div>
+
+            {#if favorites.length > 0}
+              <h3 class="stats-heading">Mis jugadas guardadas</h3>
+              <ul class="fav-list">
+                {#each favorites as fav (fav.id)}
+                  <li class="fav-card">
+                    <div class="fav-info">
+                      <strong>{fav.name}</strong>
+                      <span class="tabular">{fav.bets.length} posiciones · ${presetCost(fav.bets).toLocaleString('es-ES')}</span>
+                    </div>
+                    <div class="fav-actions">
+                      <button
+                        type="button"
+                        class="fav-apply-btn"
+                        disabled={isSpinning}
+                        onclick={() => { onApplyFavorite(fav.bets); onClose(); }}
+                      >
+                        Apostar
+                      </button>
+                      <button
+                        type="button"
+                        class="bet-remove-btn"
+                        onclick={() => onDeleteFavorite(fav.id)}
+                        aria-label="Eliminar favorita {fav.name}"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+
+            <h3 class="stats-heading">Jugadas recomendadas</h3>
+            <ul class="fav-list">
+              {#each BUILTIN_FAVORITES as preset (preset.id)}
+                <li class="fav-card">
+                  <div class="fav-info">
+                    <strong>{preset.name}</strong>
+                    <span class="tabular">{preset.bets.length} posiciones · ${presetCost(preset.bets).toLocaleString('es-ES')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="fav-apply-btn"
+                    disabled={isSpinning}
+                    onclick={() => { onApplyFavorite(preset.bets); onClose(); }}
+                  >
+                    Apostar
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </section>
         {:else}
           <section class="stats-section">
             <h3 class="stats-heading">Reglas y Pagos · Ruleta Doble Cero (0 · 00)</h3>
             <p class="rules-note">
-              Cilindro americano oficial de doble cero (38 casillas: 0, 00 y 1–36). Los resultados se determinan mediante generador criptográfico independiente antes de iniciar la animación. Créditos exclusivamente virtuales.
+              Cilindro americano oficial de doble cero (38 casillas: 0, 00 y 1–36). Los resultados se generan criptográficamente antes de la animación.
+              {#if fireBlazeEnabled}
+                <br /><br />
+                <strong>🔥 Modo Fire Blaze activo:</strong> en cada giro se iluminan de 2 a 5 <em>Números en Llamas</em> con multiplicadores de <strong>×50 hasta ×500</strong> para apuestas directas internas (Pleno, Caballo, Transversal, Cuadro y Línea Superior).
+              {/if}
             </p>
             <table class="payout-table">
               <thead>
@@ -280,7 +402,7 @@
   .drawer-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(3, 2, 5, 0.75);
+    background: rgba(3, 2, 5, 0.78);
     backdrop-filter: blur(5px);
     z-index: 100;
     display: flex;
@@ -288,9 +410,9 @@
   }
 
   .drawer {
-    width: min(440px, 100vw);
+    width: min(450px, 100vw);
     height: 100%;
-    background: linear-gradient(180deg, #140f17 0%, #09060b 100%);
+    background: linear-gradient(180deg, #140f18 0%, #09060b 100%);
     border-left: 1px solid var(--gold-dim);
     display: flex;
     flex-direction: column;
@@ -301,23 +423,26 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 16px;
+    gap: 8px;
+    padding: 12px 14px;
     border-bottom: 1px solid var(--gold-faint);
   }
 
   .drawer-tabs {
     display: flex;
-    gap: 6px;
+    gap: 4px;
+    overflow-x: auto;
   }
 
   .tab-btn {
-    padding: 7px 12px;
+    padding: 6px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
+    white-space: nowrap;
   }
 
   .tab-btn--active {
@@ -327,8 +452,9 @@
   }
 
   .close-btn {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
     border-radius: 50%;
     border: 1px solid var(--gold-faint);
     background: rgba(255, 255, 255, 0.05);
@@ -339,28 +465,63 @@
   .drawer-body {
     flex: 1;
     overflow-y: auto;
-    padding: 16px;
+    padding: 14px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
+  }
+
+  .map-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .switch-btn {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    border: none;
+    background: #3b3f4c;
+    padding: 0;
+    transition: background-color 0.2s ease;
+  }
+
+  .switch-btn--on {
+    background: #f59e0b;
+  }
+
+  .switch-knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
+    transition: transform 0.2s ease;
+  }
+
+  .switch-btn--on .switch-knob {
+    transform: translateX(20px);
   }
 
   .empty-state {
     text-align: center;
-    padding: 40px 20px;
+    padding: 36px 18px;
     color: var(--text-muted);
   }
 
-  .empty-state p {
-    margin: 0 0 8px;
-    color: var(--text-ivory);
-    font-weight: 600;
-  }
-
-  .empty-state span {
-    font-size: 12.5px;
-    line-height: 1.5;
-  }
+  .empty-state p { margin: 0 0 8px; color: var(--text-ivory); font-weight: 600; }
+  .empty-state span { font-size: 12px; line-height: 1.5; }
 
   .bets-summary-head {
     display: flex;
@@ -372,11 +533,9 @@
     font-size: 12.5px;
   }
 
-  .bets-summary-head strong {
-    color: var(--gold-bright);
-  }
+  .bets-summary-head strong { color: var(--gold-bright); }
 
-  .bet-list {
+  .bet-list, .fav-list, .history-list {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -385,7 +544,7 @@
     gap: 8px;
   }
 
-  .bet-item {
+  .bet-item, .fav-card {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -396,34 +555,12 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
   }
 
-  .bet-item__info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+  .bet-item__info, .fav-info { display: flex; flex-direction: column; gap: 3px; }
+  .bet-item__title, .fav-info strong { font-size: 13px; font-weight: 600; color: #ffffff; }
+  .bet-item__meta, .fav-info span { font-size: 11px; color: var(--text-muted); }
 
-  .bet-item__title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #ffffff;
-  }
-
-  .bet-item__meta {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .bet-item__right {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .bet-item__stake {
-    font-weight: 700;
-    color: var(--gold-bright);
-    font-size: 13px;
-  }
+  .bet-item__right, .fav-actions { display: flex; align-items: center; gap: 8px; }
+  .bet-item__stake { font-weight: 700; color: var(--gold-bright); font-size: 13px; }
 
   .bet-remove-btn {
     width: 24px;
@@ -435,60 +572,54 @@
     font-size: 11px;
   }
 
-  .stats-section {
+  .fav-save-box {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
     gap: 10px;
+    padding: 12px;
+    border-radius: var(--radius-md);
+    background: rgba(255, 198, 62, 0.1);
+    border: 1px solid var(--gold-dim);
   }
+
+  .fav-save-box p { margin: 3px 0 0; font-size: 11px; color: var(--text-muted); }
+
+  .fav-save-btn, .fav-apply-btn {
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid #ffe49c;
+    background: linear-gradient(135deg, #f3c453, #c87b16);
+    color: #160a02;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .fav-save-btn:disabled, .fav-apply-btn:disabled {
+    opacity: 0.35;
+  }
+
+  .stats-section { display: flex; flex-direction: column; gap: 10px; }
 
   .stats-heading {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 11.5px;
+    font-size: 11px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--gold-bright);
   }
 
-  .stat-group {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .stat-labels {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11.5px;
-    color: var(--text-muted);
-  }
-
-  .lbl-red { color: #ff5b4d; }
-  .lbl-green { color: #34d399; }
-  .lbl-black { color: #ffffff; }
-
-  .ratio-bar {
-    display: flex;
-    height: 8px;
-    border-radius: 999px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.08);
-  }
-
-  .bar-red { background: var(--red-pocket); }
-  .bar-green { background: var(--green-pocket); }
-  .bar-black { background: #3b404e; }
+  .stat-group { display: flex; flex-direction: column; gap: 5px; }
+  .stat-labels { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-muted); }
+  .ratio-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
   .bar-gold { background: var(--gold-main); }
   .bar-muted { background: #525768; }
   .bar-emerald { background: #16a34a; }
   .bar-slate { background: #3b5998; }
 
-  .mini-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-
+  .mini-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .mini-card {
     display: flex;
     justify-content: space-between;
@@ -500,52 +631,9 @@
     font-size: 11px;
     color: var(--text-muted);
   }
+  .mini-card strong { color: #ffffff; }
 
-  .mini-card strong {
-    color: #ffffff;
-  }
-
-  .hot-cold-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-
-  .pill-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    margin-top: 6px;
-  }
-
-  .stat-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 3px 7px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-  }
-
-  .stat-pill small {
-    font-weight: 500;
-    opacity: 0.8;
-    font-size: 9.5px;
-  }
-
-  .stat-pill--red, .freq-cell--red, .hist-badge--red { background: var(--red-pocket); }
-  .stat-pill--black, .freq-cell--black, .hist-badge--black { background: #232630; }
-  .stat-pill--green, .freq-cell--green, .hist-badge--green { background: var(--green-pocket); }
-
-  .freq-grid {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 4px;
-  }
-
+  .freq-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
   .freq-cell {
     display: flex;
     flex-direction: column;
@@ -555,22 +643,15 @@
     border-radius: 5px;
     border: 1px solid rgba(255, 255, 255, 0.14);
   }
-
+  .freq-cell--red, .hist-badge--red { background: var(--red-pocket); }
+  .freq-cell--black, .hist-badge--black { background: #232630; }
+  .freq-cell--green, .hist-badge--green { background: var(--green-pocket); }
   .freq-num { font-size: 11px; font-weight: 700; }
   .freq-cnt { font-size: 9.5px; color: rgba(255, 255, 255, 0.85); }
 
-  .history-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
   .history-item {
     display: grid;
-    grid-template-columns: 32px 70px 1fr auto;
+    grid-template-columns: 32px 1fr auto auto;
     align-items: center;
     gap: 8px;
     padding: 6px 8px;
@@ -591,47 +672,28 @@
     border: 1px solid rgba(255, 255, 255, 0.28);
   }
 
+  .hist-fire {
+    font-style: normal;
+    margin-left: 5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 130, 24, 0.25);
+    color: #ffd06b;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
   .hist-id, .hist-stake { color: var(--text-muted); }
   .hist-net { font-weight: 700; color: var(--text-muted); }
   .hist-net--pos { color: #4ade80; }
   .hist-net--neg { color: #f87171; }
 
-  .rules-note {
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.55;
-    color: var(--text-muted);
-  }
+  .rules-note { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-muted); }
+  .rules-note strong { color: var(--gold-bright); }
 
-  .payout-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-  }
-
-  .payout-table th {
-    text-align: left;
-    padding: 8px 6px;
-    border-bottom: 1px solid var(--gold-dim);
-    color: var(--gold-bright);
-    font-weight: 600;
-  }
-
-  .payout-table td {
-    padding: 9px 6px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    vertical-align: top;
-  }
-
-  .payout-desc {
-    font-size: 11px;
-    color: var(--text-muted);
-    margin-top: 2px;
-  }
-
-  .payout-ratio {
-    color: var(--gold-bright);
-    font-weight: 700;
-    white-space: nowrap;
-  }
+  .payout-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .payout-table th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--gold-dim); color: var(--gold-bright); font-weight: 600; }
+  .payout-table td { padding: 9px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); vertical-align: top; }
+  .payout-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .payout-ratio { color: var(--gold-bright); font-weight: 700; white-space: nowrap; }
 </style>

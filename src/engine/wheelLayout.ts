@@ -102,3 +102,31 @@ export function isLowNumber(num: PocketNumber): boolean {
 export function isHighNumber(num: PocketNumber): boolean {
   return typeof num === 'number' && num >= 19 && num <= 36;
 }
+
+/**
+ * Returns the physical wheel neighbors around `center` on the 38-pocket cylinder.
+ * Ordered left-to-right: [...leftNeighbors, center, ...rightNeighbors].
+ */
+export function getWheelNeighbors(center: PocketNumber, radius: number = 2): readonly PocketNumber[] {
+  const safeRadius = Math.max(0, Math.min(8, Math.floor(radius)));
+  const idx = getPocketIndex(center);
+  const result: PocketNumber[] = [];
+  for (let offset = -safeRadius; offset <= safeRadius; offset += 1) {
+    result.push(getPocketByIndex(idx + offset));
+  }
+  return result;
+}
+
+/**
+ * Returns the immediate left and right wheel neighbors of a pocket (for the 3-pocket win callout).
+ */
+export function getImmediateNeighbors(center: PocketNumber): {
+  readonly left: PocketNumber;
+  readonly right: PocketNumber;
+} {
+  const idx = getPocketIndex(center);
+  return {
+    left: getPocketByIndex(idx - 1),
+    right: getPocketByIndex(idx + 1),
+  };
+}
