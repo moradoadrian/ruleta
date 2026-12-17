@@ -28,6 +28,7 @@
   const voice = new CroupierVoice();
 
   let snap = $state<EngineSnapshot>(engine.getSnapshot());
+  let wheelSectionEl: HTMLElement | null = $state(null);
   let showSplash = $state(true);
   let muted = $state(false);
   let voiceEnabled = $state(false);
@@ -198,6 +199,34 @@
     }
   }
 
+  function scrollToWheel(): void {
+    if (typeof window === 'undefined' || window.innerWidth > 1100) return;
+
+    // Release focus on sticky footer button so iOS Safari does not cancel programmatic scroll
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
+    const startY = window.scrollY;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (wheelSectionEl) {
+          wheelSectionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+
+        // iOS Safari fallback if momentum/focus still blocked smooth scroll
+        setTimeout(() => {
+          if (window.scrollY > 36 && window.scrollY >= startY - 8) {
+            document.documentElement.scrollTop = 0;
+            document.body.scrollTop = 0;
+            window.scrollTo(0, 0);
+          }
+        }, 220);
+      });
+    });
+  }
+
   function handleSpin(): void {
     winBanner = null;
     removeMode = false;
@@ -207,9 +236,7 @@
       showToast(res.error);
     } else {
       voice.announceBetsClosed();
-      if (typeof window !== 'undefined' && window.innerWidth <= 1100) {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      scrollToWheel();
     }
   }
 
@@ -443,7 +470,7 @@
 
   <!-- Main Live Studio Arena -->
   <main class="arena">
-    <section class="arena-wheel">
+    <section class="arena-wheel" bind:this={wheelSectionEl}>
       <RouletteWheel
         pendingSpin={snap.pendingSpin}
         lastOutcome={snap.lastOutcome}
@@ -781,7 +808,7 @@
     gap: 16px;
   }
 
-  .arena-wheel { display: flex; align-items: center; justify-content: center; }
+  .arena-wheel { display: flex; align-items: center; justify-content: center; scroll-margin-top: 10px; }
   .arena-table { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
   /* Live Bottom History Strip */
