@@ -1,12 +1,8 @@
 <script lang="ts">
-  import { CHIP_DENOMINATIONS, type ChipDenomination } from '../engine/types';
-  import CasinoChip from './CasinoChip.svelte';
-
   interface Props {
     balance: number;
     totalBet: number;
     lastWin: number;
-    selectedChip: ChipDenomination;
     isSpinning: boolean;
     canUndo: boolean;
     canRepeat: boolean;
@@ -14,7 +10,6 @@
     canSpin: boolean;
     hasBets: boolean;
     removeMode: boolean;
-    onSelectChip: (chip: ChipDenomination) => void;
     onUndo: () => void;
     onClear: () => void;
     onRepeat: () => void;
@@ -28,7 +23,6 @@
     balance,
     totalBet,
     lastWin,
-    selectedChip,
     isSpinning,
     canUndo,
     canRepeat,
@@ -36,7 +30,6 @@
     canSpin,
     hasBets,
     removeMode,
-    onSelectChip,
     onUndo,
     onClear,
     onRepeat,
@@ -83,21 +76,7 @@
     </div>
   </div>
 
-  <!-- Chip Rack -->
-  <div class="chip-rack" role="radiogroup" aria-label="Denominaciones de fichas">
-    {#each CHIP_DENOMINATIONS as denom}
-      <CasinoChip
-        value={denom}
-        size="md"
-        interactive={true}
-        selected={selectedChip === denom && !removeMode}
-        disabled={isSpinning || denom > balance}
-        onclick={() => onSelectChip(denom)}
-      />
-    {/each}
-  </div>
-
-  <!-- Circular Studio Action Controls + Fiery Gold Spin CTA -->
+  <!-- Action Controls + Fiery Gold Spin CTA -->
   <div class="action-bar">
     <div class="action-group">
       <button
@@ -172,11 +151,11 @@
 
 <style>
   .control-deck {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
+    display: flex;
     align-items: center;
-    gap: 16px;
-    padding: 13px 18px;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 16px;
     border-radius: var(--radius-lg);
     background: linear-gradient(180deg, rgba(20, 14, 22, 0.95) 0%, rgba(9, 7, 11, 0.99) 100%);
     border: 1px solid rgba(255, 204, 102, 0.28);
@@ -187,7 +166,7 @@
     display: flex;
     align-items: center;
     gap: 16px;
-    padding: 8px 14px;
+    padding: 7px 14px;
     border-radius: var(--radius-md);
     background: rgba(5, 4, 8, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -196,7 +175,7 @@
   .metric {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
   }
 
   .metric-row {
@@ -206,14 +185,14 @@
   }
 
   .metric-label {
-    font-size: 9.5px;
+    font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.14em;
     color: var(--text-muted);
   }
 
   .metric-value {
-    font-size: 17px;
+    font-size: 16.5px;
     font-weight: 800;
     color: #ffffff;
     line-height: 1.1;
@@ -229,7 +208,7 @@
 
   .metric-divider {
     width: 1px;
-    height: 30px;
+    height: 28px;
     background: rgba(255, 255, 255, 0.1);
   }
 
@@ -245,14 +224,6 @@
 
   .refill-btn:hover {
     background: rgba(255, 198, 62, 0.36);
-  }
-
-  .chip-rack {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 4px 6px;
   }
 
   .action-bar {
@@ -302,7 +273,7 @@
     position: relative;
     overflow: hidden;
     min-width: 162px;
-    padding: 13px 22px;
+    padding: 12px 22px;
     border-radius: 999px;
     border: 1px solid #ffe8a3;
     background: linear-gradient(135deg, #ffe284 0%, #f09d26 52%, #c93714 100%);
@@ -356,10 +327,11 @@
     filter: none !important;
   }
 
-  @media (max-width: 1240px) {
+  @media (max-width: 1120px) {
     .control-deck {
-      grid-template-columns: 1fr;
-      gap: 14px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
     }
 
     .bankroll-panel {
@@ -375,7 +347,7 @@
   @media (max-width: 768px) {
     .control-deck {
       padding: 8px 10px;
-      gap: 8px;
+      gap: 7px;
       border-radius: 14px;
       backdrop-filter: blur(12px);
     }
@@ -394,20 +366,13 @@
     }
 
     .metric-divider {
-      height: 22px;
-    }
-
-    .chip-rack {
-      gap: 6px;
-      padding: 2px 0;
-      flex-wrap: nowrap;
-      overflow-x: auto;
+      height: 20px;
     }
 
     .action-bar {
       flex-direction: column;
       align-items: stretch;
-      gap: 7px;
+      gap: 6px;
     }
 
     .action-group {
@@ -418,15 +383,15 @@
 
     .action-btn {
       flex: 1 1 0;
-      padding: 7px 4px;
+      padding: 7px 3px;
       font-size: 10.5px;
       white-space: nowrap;
     }
 
     .spin-btn {
       width: 100%;
-      padding: 11px 16px;
-      font-size: 12.5px;
+      padding: 10px 16px;
+      font-size: 12px;
     }
   }
 </style>

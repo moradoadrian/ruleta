@@ -283,6 +283,9 @@
         lastOutcome={snap.lastOutcome}
         disabled={isSpinning}
         {removeMode}
+        balance={snap.balance}
+        selectedChip={snap.selectedChip}
+        onSelectChip={handleSelectChip}
         onPlaceBet={handlePlaceBet}
         onRemoveBet={handleRemoveBet}
       />
@@ -321,7 +324,6 @@
       balance={snap.balance}
       totalBet={snap.totalBet}
       lastWin={snap.lastOutcome?.totalReturn ?? 0}
-      selectedChip={snap.selectedChip}
       {isSpinning}
       canUndo={snap.canUndo}
       canRepeat={snap.canRepeat}
@@ -329,7 +331,6 @@
       canSpin={snap.canSpin}
       hasBets={snap.activeBets.length > 0}
       {removeMode}
-      onSelectChip={handleSelectChip}
       onUndo={handleUndo}
       onClear={handleClear}
       onRepeat={handleRepeat}

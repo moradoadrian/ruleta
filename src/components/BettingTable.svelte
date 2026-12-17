@@ -1,7 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { BET_CATALOG } from '../engine/betCatalog';
-  import type { NumericPocket, PlacedBet, PocketNumber, SpinOutcome } from '../engine/types';
+  import {
+    CHIP_DENOMINATIONS,
+    type BetType,
+    type ChipDenomination,
+    type NumericPocket,
+    type PlacedBet,
+    type PocketNumber,
+    type SpinOutcome,
+  } from '../engine/types';
   import { getPocketColor } from '../engine/wheelLayout';
   import CasinoChip from './CasinoChip.svelte';
 
@@ -10,15 +18,35 @@
     lastOutcome: SpinOutcome | null;
     disabled: boolean;
     removeMode: boolean;
+    balance: number;
+    selectedChip: ChipDenomination;
+    onSelectChip: (chip: ChipDenomination) => void;
     onPlaceBet: (spotId: string) => void;
     onRemoveBet: (spotId: string) => void;
   }
 
-  let { activeBets, lastOutcome, disabled, removeMode, onPlaceBet, onRemoveBet }: Props = $props();
+  let {
+    activeBets,
+    lastOutcome,
+    disabled,
+    removeMode,
+    balance,
+    selectedChip,
+    onSelectChip,
+    onPlaceBet,
+    onRemoveBet,
+  }: Props = $props();
 
   let hoveredSpotId = $state<string | null>(null);
   let recentTouchSpotId = $state<string | null>(null);
   let orientation = $state<'horizontal' | 'vertical'>('horizontal');
+  let dragPaintEnabled = $state(true);
+  let isPainting = $state(false);
+
+  // Imperative drag-paint stroke state
+  let activePointerId: number | null = null;
+  let dragOriginGroup: string | null = null;
+  let paintedInStroke = new Set<string>();
   let touchFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
@@ -29,6 +57,14 @@
       if (touchFeedbackTimer) clearTimeout(touchFeedbackTimer);
     };
   });
+
+  function getDragGroup(type: BetType): string {
+    if (type === 'straight') return 'straight';
+    if (type === 'split' || type === 'street' || type === 'corner' || type === 'basket' || type === 'sixLine') {
+      return type;
+    }
+    return 'outside';
+  }
 
   function handlePointerEnter(e: PointerEvent, spotId: string): void {
     if (e.pointerType !== 'touch') {
@@ -49,7 +85,7 @@
     [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34],
   ];
 
-  // Vertical Live Studio layout (exact Playtech Live style): 12 rows x 3 cols (1,2,3 ... 34,35,36)
+  // Vertical Live Studio layout: 12 rows x 3 cols (1,2,3 ... 34,35,36)
   const VERT_ROWS: readonly (readonly [NumericPocket, NumericPocket, NumericPocket])[] = Array.from(
     { length: 12 },
     (_, r) => {
@@ -68,7 +104,6 @@
   function buildHorizontalHotspots(): InsideHotspot[] {
     const spots: InsideHotspot[] = [];
 
-    // 1..36 straights
     for (let col = 0; col < 12; col += 1) {
       for (let row = 0; row < 3; row += 1) {
         const num = HORIZ_ROWS[row]![col]!;
@@ -81,7 +116,6 @@
       }
     }
 
-    // Left edge adjacent to twin 00 (top) & 0 (bottom)
     spots.push(
       { id: 'split-00-3', leftPct: 0, topPct: (0.5 / 3) * 100, kind: 'split-v' },
       { id: 'street-00-2-3', leftPct: 0, topPct: (1 / 3) * 100, kind: 'corner' },
@@ -93,7 +127,6 @@
       { id: 'basket-0-00-1-2-3', leftPct: 0, topPct: 100, kind: 'sixline' },
     );
 
-    // Vertical splits within each column
     for (let col = 0; col < 12; col += 1) {
       const base = col * 3 + 1;
       spots.push(
@@ -102,7 +135,6 @@
       );
     }
 
-    // Horizontal splits between adjacent columns
     for (let col = 0; col < 11; col += 1) {
       for (let row = 0; row < 3; row += 1) {
         const leftNum = HORIZ_ROWS[row]![col]!;
@@ -116,7 +148,6 @@
       }
     }
 
-    // Corners
     for (let col = 0; col < 11; col += 1) {
       const base = col * 3 + 1;
       spots.push(
@@ -125,7 +156,6 @@
       );
     }
 
-    // Streets & Six-Lines along bottom edge
     for (let col = 0; col < 12; col += 1) {
       const base = col * 3 + 1;
       spots.push({ id: `street-${base}-${base + 1}-${base + 2}`, leftPct: ((col + 0.5) / 12) * 100, topPct: 100, kind: 'street' });
@@ -141,7 +171,6 @@
   function buildVerticalHotspots(): InsideHotspot[] {
     const spots: InsideHotspot[] = [];
 
-    // 1..36 straights
     for (let row = 0; row < 12; row += 1) {
       for (let col = 0; col < 3; col += 1) {
         const num = VERT_ROWS[row]![col]!;
@@ -154,7 +183,6 @@
       }
     }
 
-    // Top edge adjacent to twin 0 (left) & 00 (right)
     spots.push(
       { id: 'basket-0-00-1-2-3', leftPct: 0, topPct: 0, kind: 'sixline' },
       { id: 'split-0-1', leftPct: (0.5 / 3) * 100, topPct: 0, kind: 'split-h' },
@@ -166,7 +194,6 @@
       { id: 'split-00-3', leftPct: (2.5 / 3) * 100, topPct: 0, kind: 'split-h' },
     );
 
-    // Same-row splits (e.g. 1/2, 2/3)
     for (let row = 0; row < 12; row += 1) {
       const base = row * 3 + 1;
       spots.push(
@@ -175,7 +202,6 @@
       );
     }
 
-    // Adjacent-row splits (e.g. 1/4, 2/5, 3/6)
     for (let row = 0; row < 11; row += 1) {
       for (let col = 0; col < 3; col += 1) {
         const topNum = VERT_ROWS[row]![col]!;
@@ -189,7 +215,6 @@
       }
     }
 
-    // Corners
     for (let row = 0; row < 11; row += 1) {
       const base = row * 3 + 1;
       spots.push(
@@ -198,7 +223,6 @@
       );
     }
 
-    // Streets & Six-Lines along left border of vertical numbers
     for (let row = 0; row < 12; row += 1) {
       const base = row * 3 + 1;
       spots.push({ id: `street-${base}-${base + 1}-${base + 2}`, leftPct: 0, topPct: ((row + 0.5) / 12) * 100, kind: 'street' });
@@ -227,8 +251,9 @@
 
   const highlightedNumbers = $derived.by(() => {
     const set = new Set<PocketNumber>();
-    if (hoveredSpotId) {
-      const spot = BET_CATALOG.get(hoveredSpotId);
+    const hlId = hoveredSpotId ?? (isPainting ? recentTouchSpotId : null);
+    if (hlId) {
+      const spot = BET_CATALOG.get(hlId);
       if (spot) {
         for (const n of spot.numbers) {
           set.add(n);
@@ -246,19 +271,27 @@
     if (touchFeedbackTimer) clearTimeout(touchFeedbackTimer);
     touchFeedbackTimer = setTimeout(() => {
       recentTouchSpotId = null;
-    }, 1100);
+    }, 950);
   }
 
-  function handleSpotInteract(spotId: string): void {
+  function applySpotAction(spotId: string): void {
     if (disabled) return;
     flashTouchPreview(spotId);
     if (removeMode) {
       if (betAmountMap.has(spotId)) {
         onRemoveBet(spotId);
+        navigator.vibrate?.(6);
       }
       return;
     }
     onPlaceBet(spotId);
+    navigator.vibrate?.(8);
+  }
+
+  function handleKeyboardClick(event: MouseEvent, spotId: string): void {
+    // Pointer interactions are handled immediately on pointerdown/move; only handle keyboard clicks here
+    if (event.detail !== 0) return;
+    applySpotAction(spotId);
   }
 
   function handleSpotContext(event: MouseEvent, spotId: string): void {
@@ -268,446 +301,596 @@
       onRemoveBet(spotId);
     }
   }
+
+  function resolveSpotAtPoint(x: number, y: number, expectedGroup: string | null): string | null {
+    const stack = document.elementsFromPoint(x, y);
+
+    if (removeMode) {
+      // In erase mode, sweep away any spot under the finger that has a placed chip
+      for (const el of stack) {
+        const spotId = (el as HTMLElement).dataset?.spotId;
+        if (spotId && betAmountMap.has(spotId)) {
+          return spotId;
+        }
+      }
+      return null;
+    }
+
+    if (expectedGroup === 'straight') {
+      // Clean straight-number gliding: ignore seam splits/corners crossed between number cells
+      for (const el of stack) {
+        const htmlEl = el as HTMLElement;
+        const straightId = htmlEl.dataset?.straightId;
+        if (straightId) return straightId;
+        const spotId = htmlEl.dataset?.spotId;
+        if (spotId && spotId.startsWith('straight-')) return spotId;
+      }
+      return null;
+    }
+
+    for (const el of stack) {
+      const spotId = (el as HTMLElement).dataset?.spotId;
+      if (!spotId) continue;
+      const meta = BET_CATALOG.get(spotId);
+      if (!meta) continue;
+      if (!expectedGroup || getDragGroup(meta.type) === expectedGroup) {
+        return spotId;
+      }
+    }
+    return null;
+  }
+
+  function handleFeltPointerDown(event: PointerEvent): void {
+    if (disabled || event.button !== 0) return;
+    const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-spot-id]');
+    const spotId = targetEl?.dataset.spotId;
+    if (!spotId) return;
+
+    const meta = BET_CATALOG.get(spotId);
+    if (!meta) return;
+
+    activePointerId = event.pointerId;
+    dragOriginGroup = getDragGroup(meta.type);
+    paintedInStroke = new Set([spotId]);
+    isPainting = dragPaintEnabled;
+
+    if (dragPaintEnabled) {
+      try {
+        (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic pointers
+      }
+    }
+
+    applySpotAction(spotId);
+  }
+
+  function handleFeltPointerMove(event: PointerEvent): void {
+    if (!dragPaintEnabled || !isPainting || activePointerId !== event.pointerId || disabled) {
+      return;
+    }
+    const spotId = resolveSpotAtPoint(event.clientX, event.clientY, dragOriginGroup);
+    if (!spotId || paintedInStroke.has(spotId)) return;
+
+    paintedInStroke.add(spotId);
+    applySpotAction(spotId);
+  }
+
+  function handleFeltPointerEnd(event: PointerEvent): void {
+    if (activePointerId !== event.pointerId) return;
+    activePointerId = null;
+    dragOriginGroup = null;
+    isPainting = false;
+    paintedInStroke.clear();
+  }
 </script>
 
 <div class="table-enclosure" class:table-enclosure--remove={removeMode}>
-  <!-- Preview + Layout Orientation Switcher -->
+  <!-- Preview + Drag-Paint & Layout Orientation Switchers -->
   <div class="felt-header">
     <div class="felt-preview">
       {#if hoveredSpot}
         <span class="preview-name">{hoveredSpot.label}</span>
         <span class="preview-sep">·</span>
-        <span class="preview-payout">Paga {hoveredSpot.payoutMultiplier}:1</span>
+        <span class="preview-payout">{hoveredSpot.payoutMultiplier}:1</span>
         {#if betAmountMap.has(hoveredSpot.id)}
           <span class="preview-sep">·</span>
           <span class="preview-stake tabular">
-            Apostado: ${betAmountMap.get(hoveredSpot.id)?.toLocaleString('es-ES')}
+            ${betAmountMap.get(hoveredSpot.id)?.toLocaleString('es-ES')}
           </span>
         {/if}
       {:else if removeMode}
-        <span class="preview-remove">Modo Retirar · Toca cualquier ficha para retirarla</span>
+        <span class="preview-remove">Modo Retirar · Toca o desliza sobre fichas</span>
+      {:else if dragPaintEnabled}
+        <span class="preview-hint">Toca o arrastra el dedo para dejar fichas</span>
       {:else}
-        <span class="preview-hint">
-          Tapete Doble Cero (0 · 00) · Pleno, Caballo, Transversal, Cuadro, Línea Superior y Seisena
-        </span>
+        <span class="preview-hint">Toca cualquier casilla, línea o cruce (0 · 00)</span>
       {/if}
     </div>
 
-    <button
-      type="button"
-      class="layout-toggle"
-      onclick={() => (orientation = orientation === 'horizontal' ? 'vertical' : 'horizontal')}
-      title="Cambiar orientación del tapete"
-    >
-      {orientation === 'horizontal' ? '⇅ Vista Vertical' : '⇄ Vista Horizontal'}
-    </button>
+    <div class="felt-tools">
+      <button
+        type="button"
+        class="tool-pill"
+        class:tool-pill--active={dragPaintEnabled}
+        onclick={() => (dragPaintEnabled = !dragPaintEnabled)}
+        title={dragPaintEnabled ? 'Arrastre para pintar fichas activado' : 'Activar arrastre para pintar fichas'}
+        aria-pressed={dragPaintEnabled}
+      >
+        ✦ Arrastre
+      </button>
+      <button
+        type="button"
+        class="tool-pill"
+        onclick={() => (orientation = orientation === 'horizontal' ? 'vertical' : 'horizontal')}
+        title="Cambiar orientación del tapete"
+      >
+        {orientation === 'horizontal' ? '⇅ Vertical' : '⇄ Horiz.'}
+      </button>
+    </div>
   </div>
 
-  {#if orientation === 'horizontal'}
-    <!-- HORIZONTAL DARK-GLASS DOUBLE-ZERO TABLE -->
-    <div class="felt-scroll">
-      <div class="glass-felt glass-felt--horiz">
-        <div class="h-main-grid">
-          <!-- Twin Beveled 00 (top) & 0 (bottom) + split-0-00 seam -->
-          <div class="h-zeros-col">
-            <button
-              type="button"
-              class="gcell gcell--zero gcell--zero-top"
-              class:gcell--hl={highlightedNumbers.has('00')}
-              class:gcell--win={winningNumber === '00'}
-              {disabled}
-              onpointerenter={(e) => handlePointerEnter(e, 'straight-00')}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract('straight-00')}
-              oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
-              aria-label="Pleno 00"
-            >
-              <span class="gnum gnum--green">00</span>
-              {#if winningNumber === '00'}<span class="dolly"></span>{/if}
-              {#if betAmountMap.has('straight-00')}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get('straight-00')!} size="sm" winning={winningSpotSet.has('straight-00')} />
-                </span>
-              {/if}
-            </button>
+  <!-- Table Grid + Right-Side Vertical Chip Rail -->
+  <div class="table-with-rail">
+    <div class="table-main-col">
+      {#if orientation === 'horizontal'}
+        <!-- HORIZONTAL DARK-GLASS DOUBLE-ZERO TABLE -->
+        <div class="felt-scroll">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="glass-felt glass-felt--horiz"
+            class:glass-felt--paint={dragPaintEnabled}
+            onpointerdown={handleFeltPointerDown}
+            onpointermove={handleFeltPointerMove}
+            onpointerup={handleFeltPointerEnd}
+            onpointercancel={handleFeltPointerEnd}
+          >
+            <div class="h-main-grid">
+              <!-- Twin Beveled 00 (top) & 0 (bottom) + split-0-00 seam -->
+              <div class="h-zeros-col">
+                <button
+                  type="button"
+                  data-spot-id="straight-00"
+                  data-straight-id="straight-00"
+                  class="gcell gcell--zero gcell--zero-top"
+                  class:gcell--hl={highlightedNumbers.has('00')}
+                  class:gcell--win={winningNumber === '00'}
+                  {disabled}
+                  onpointerenter={(e) => handlePointerEnter(e, 'straight-00')}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, 'straight-00')}
+                  oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
+                  aria-label="Pleno 00"
+                >
+                  <span class="gnum gnum--green">00</span>
+                  {#if winningNumber === '00'}<span class="dolly"></span>{/if}
+                  {#if betAmountMap.has('straight-00')}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get('straight-00')!} size="sm" winning={winningSpotSet.has('straight-00')} />
+                    </span>
+                  {/if}
+                </button>
 
-            <button
-              type="button"
-              class="gcell gcell--zero gcell--zero-bot"
-              class:gcell--hl={highlightedNumbers.has(0)}
-              class:gcell--win={winningNumber === 0}
-              {disabled}
-              onpointerenter={(e) => handlePointerEnter(e, 'straight-0')}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract('straight-0')}
-              oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
-              aria-label="Pleno 0"
-            >
-              <span class="gnum gnum--green">0</span>
-              {#if winningNumber === 0}<span class="dolly"></span>{/if}
-              {#if betAmountMap.has('straight-0')}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get('straight-0')!} size="sm" winning={winningSpotSet.has('straight-0')} />
-                </span>
-              {/if}
-            </button>
+                <button
+                  type="button"
+                  data-spot-id="straight-0"
+                  data-straight-id="straight-0"
+                  class="gcell gcell--zero gcell--zero-bot"
+                  class:gcell--hl={highlightedNumbers.has(0)}
+                  class:gcell--win={winningNumber === 0}
+                  {disabled}
+                  onpointerenter={(e) => handlePointerEnter(e, 'straight-0')}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, 'straight-0')}
+                  oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
+                  aria-label="Pleno 0"
+                >
+                  <span class="gnum gnum--green">0</span>
+                  {#if winningNumber === 0}<span class="dolly"></span>{/if}
+                  {#if betAmountMap.has('straight-0')}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get('straight-0')!} size="sm" winning={winningSpotSet.has('straight-0')} />
+                    </span>
+                  {/if}
+                </button>
 
-            <!-- Split 0 / 00 seam hotspot -->
-            <button
-              type="button"
-              class="zero-split-hotspot zero-split-hotspot--h"
-              class:hotspot--active={hoveredSpotId === 'split-0-00'}
-              {disabled}
-              aria-label="Caballo 0/00"
-              onpointerenter={(e) => handlePointerEnter(e, 'split-0-00')}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract('split-0-00')}
-              oncontextmenu={(e) => handleSpotContext(e, 'split-0-00')}
-            >
-              {#if betAmountMap.has('split-0-00')}
-                <span class="placed-chip placed-chip--hotspot">
-                  <CasinoChip value={betAmountMap.get('split-0-00')!} size="sm" winning={winningSpotSet.has('split-0-00')} />
-                </span>
-              {/if}
-            </button>
-          </div>
+                <button
+                  type="button"
+                  data-spot-id="split-0-00"
+                  class="zero-split-hotspot zero-split-hotspot--h"
+                  class:hotspot--active={hoveredSpotId === 'split-0-00'}
+                  {disabled}
+                  aria-label="Caballo 0/00"
+                  onpointerenter={(e) => handlePointerEnter(e, 'split-0-00')}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, 'split-0-00')}
+                  oncontextmenu={(e) => handleSpotContext(e, 'split-0-00')}
+                >
+                  {#if betAmountMap.has('split-0-00')}
+                    <span class="placed-chip placed-chip--hotspot">
+                      <CasinoChip value={betAmountMap.get('split-0-00')!} size="sm" winning={winningSpotSet.has('split-0-00')} />
+                    </span>
+                  {/if}
+                </button>
+              </div>
 
-          <!-- 12x3 Numbers Matrix + Precision Inside Hotspots -->
-          <div class="numbers-matrix">
-            <div class="h-numbers-grid">
-              {#each HORIZ_ROWS as row}
-                {#each row as num}
-                  {@const color = getPocketColor(num)}
-                  <div
-                    class="gcell gcell--num"
-                    class:gcell--hl={highlightedNumbers.has(num)}
-                    class:gcell--win={winningNumber === num}
+              <!-- 12x3 Numbers Matrix + Precision Inside Hotspots -->
+              <div class="numbers-matrix">
+                <div class="h-numbers-grid">
+                  {#each HORIZ_ROWS as row}
+                    {#each row as num}
+                      {@const color = getPocketColor(num)}
+                      <div
+                        data-straight-id="straight-{num}"
+                        class="gcell gcell--num"
+                        class:gcell--hl={highlightedNumbers.has(num)}
+                        class:gcell--win={winningNumber === num}
+                      >
+                        <span class="gnum gnum--{color}">{num}</span>
+                        {#if winningNumber === num}<span class="dolly"></span>{/if}
+                      </div>
+                    {/each}
+                  {/each}
+                </div>
+
+                <div class="hotspots-layer">
+                  {#each HORIZ_HOTSPOTS as spot (spot.id)}
+                    {@const amount = betAmountMap.get(spot.id)}
+                    <button
+                      type="button"
+                      data-spot-id={spot.id}
+                      class="hotspot h-spot--{spot.kind}"
+                      class:hotspot--active={hoveredSpotId === spot.id}
+                      style:left="{spot.leftPct}%"
+                      style:top="{spot.topPct}%"
+                      {disabled}
+                      aria-label={BET_CATALOG.get(spot.id)?.label ?? spot.id}
+                      onpointerenter={(e) => handlePointerEnter(e, spot.id)}
+                      onpointerleave={handlePointerLeave}
+                      onclick={(e) => handleKeyboardClick(e, spot.id)}
+                      oncontextmenu={(e) => handleSpotContext(e, spot.id)}
+                    >
+                      {#if amount !== undefined}
+                        <span class="placed-chip placed-chip--hotspot">
+                          <CasinoChip value={amount} size="sm" winning={winningSpotSet.has(spot.id)} />
+                        </span>
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <!-- 2to1 Columns -->
+              <div class="h-columns-stack">
+                {#each [3, 2, 1] as colIdx}
+                  {@const spotId = `column-${colIdx}`}
+                  <button
+                    type="button"
+                    data-spot-id={spotId}
+                    class="gcell gcell--outside"
+                    class:gcell--hl={hoveredSpotId === spotId}
+                    class:gcell--win-out={winningSpotSet.has(spotId)}
+                    {disabled}
+                    onpointerenter={(e) => handlePointerEnter(e, spotId)}
+                    onpointerleave={handlePointerLeave}
+                    onclick={(e) => handleKeyboardClick(e, spotId)}
+                    oncontextmenu={(e) => handleSpotContext(e, spotId)}
+                    aria-label="Columna {colIdx} (2to1)"
                   >
-                    <span class="gnum gnum--{color}">{num}</span>
-                    {#if winningNumber === num}<span class="dolly"></span>{/if}
-                  </div>
+                    <span class="out-label">2to1</span>
+                    {#if betAmountMap.has(spotId)}
+                      <span class="placed-chip">
+                        <CasinoChip value={betAmountMap.get(spotId)!} size="sm" winning={winningSpotSet.has(spotId)} />
+                      </span>
+                    {/if}
+                  </button>
                 {/each}
+              </div>
+            </div>
+
+            <!-- Dozens -->
+            <div class="h-outside-row h-outside-row--dozens">
+              {#each [
+                { id: 'dozen-1', label: '1-12' },
+                { id: 'dozen-2', label: '13-24' },
+                { id: 'dozen-3', label: '25-36' },
+              ] as dozen}
+                <button
+                  type="button"
+                  data-spot-id={dozen.id}
+                  class="gcell gcell--outside"
+                  class:gcell--hl={hoveredSpotId === dozen.id}
+                  class:gcell--win-out={winningSpotSet.has(dozen.id)}
+                  {disabled}
+                  onpointerenter={(e) => handlePointerEnter(e, dozen.id)}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, dozen.id)}
+                  oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
+                >
+                  <span class="out-label">{dozen.label}</span>
+                  {#if betAmountMap.has(dozen.id)}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get(dozen.id)!} size="sm" winning={winningSpotSet.has(dozen.id)} />
+                    </span>
+                  {/if}
+                </button>
               {/each}
             </div>
 
-            <div class="hotspots-layer">
-              {#each HORIZ_HOTSPOTS as spot (spot.id)}
-                {@const amount = betAmountMap.get(spot.id)}
+            <!-- Even-Money Outside Bets -->
+            <div class="h-outside-row h-outside-row--even">
+              {#each [
+                { id: 'low', label: '1-18', swatch: null },
+                { id: 'even', label: 'PAR', swatch: null },
+                { id: 'red', label: 'ROJO', swatch: 'red' },
+                { id: 'black', label: 'NEGRO', swatch: 'black' },
+                { id: 'odd', label: 'IMPAR', swatch: null },
+                { id: 'high', label: '19-36', swatch: null },
+              ] as outside}
                 <button
                   type="button"
-                  class="hotspot h-spot--{spot.kind}"
-                  class:hotspot--active={hoveredSpotId === spot.id}
-                  style:left="{spot.leftPct}%"
-                  style:top="{spot.topPct}%"
+                  data-spot-id={outside.id}
+                  class="gcell gcell--outside"
+                  class:gcell--swatch-red={outside.swatch === 'red'}
+                  class:gcell--swatch-black={outside.swatch === 'black'}
+                  class:gcell--hl={hoveredSpotId === outside.id}
+                  class:gcell--win-out={winningSpotSet.has(outside.id)}
                   {disabled}
-                  aria-label={BET_CATALOG.get(spot.id)?.label ?? spot.id}
-                  onpointerenter={(e) => handlePointerEnter(e, spot.id)}
+                  onpointerenter={(e) => handlePointerEnter(e, outside.id)}
                   onpointerleave={handlePointerLeave}
-                  onclick={() => handleSpotInteract(spot.id)}
-                  oncontextmenu={(e) => handleSpotContext(e, spot.id)}
+                  onclick={(e) => handleKeyboardClick(e, outside.id)}
+                  oncontextmenu={(e) => handleSpotContext(e, outside.id)}
                 >
-                  {#if amount !== undefined}
-                    <span class="placed-chip placed-chip--hotspot">
-                      <CasinoChip value={amount} size="sm" winning={winningSpotSet.has(spot.id)} />
+                  <span class="out-label">{outside.label}</span>
+                  {#if betAmountMap.has(outside.id)}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get(outside.id)!} size="sm" winning={winningSpotSet.has(outside.id)} />
                     </span>
                   {/if}
                 </button>
               {/each}
             </div>
           </div>
-
-          <!-- 2to1 Columns -->
-          <div class="h-columns-stack">
-            {#each [3, 2, 1] as colIdx}
-              {@const spotId = `column-${colIdx}`}
+        </div>
+      {:else}
+        <!-- VERTICAL LIVE STUDIO TABLE (EXACT PLAYTECH LIVE DOUBLE-ZERO STYLE) -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="glass-felt glass-felt--vert"
+          class:glass-felt--paint={dragPaintEnabled}
+          onpointerdown={handleFeltPointerDown}
+          onpointermove={handleFeltPointerMove}
+          onpointerup={handleFeltPointerEnd}
+          onpointercancel={handleFeltPointerEnd}
+        >
+          <div class="v-grid">
+            <!-- Top twin peaked 0 | 00 header above 1-2-3 -->
+            <div class="v-zeros-row">
               <button
                 type="button"
-                class="gcell gcell--outside"
-                class:gcell--hl={hoveredSpotId === spotId}
-                class:gcell--win-out={winningSpotSet.has(spotId)}
+                data-spot-id="straight-0"
+                data-straight-id="straight-0"
+                class="gcell gcell--zero v-zero-cap"
+                class:gcell--hl={highlightedNumbers.has(0)}
+                class:gcell--win={winningNumber === 0}
                 {disabled}
-                onpointerenter={(e) => handlePointerEnter(e, spotId)}
+                onpointerenter={(e) => handlePointerEnter(e, 'straight-0')}
                 onpointerleave={handlePointerLeave}
-                onclick={() => handleSpotInteract(spotId)}
-                oncontextmenu={(e) => handleSpotContext(e, spotId)}
-                aria-label="Columna {colIdx} (2to1)"
+                onclick={(e) => handleKeyboardClick(e, 'straight-0')}
+                oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
+                aria-label="Pleno 0"
               >
-                <span class="out-label">2to1</span>
-                {#if betAmountMap.has(spotId)}
+                <span class="gnum gnum--green">0</span>
+                {#if winningNumber === 0}<span class="dolly"></span>{/if}
+                {#if betAmountMap.has('straight-0')}
                   <span class="placed-chip">
-                    <CasinoChip value={betAmountMap.get(spotId)!} size="sm" winning={winningSpotSet.has(spotId)} />
+                    <CasinoChip value={betAmountMap.get('straight-0')!} size="sm" winning={winningSpotSet.has('straight-0')} />
                   </span>
                 {/if}
               </button>
-            {/each}
-          </div>
-        </div>
 
-        <!-- Dozens -->
-        <div class="h-outside-row h-outside-row--dozens">
-          {#each [
-            { id: 'dozen-1', label: '1-12' },
-            { id: 'dozen-2', label: '13-24' },
-            { id: 'dozen-3', label: '25-36' },
-          ] as dozen}
-            <button
-              type="button"
-              class="gcell gcell--outside"
-              class:gcell--hl={hoveredSpotId === dozen.id}
-              class:gcell--win-out={winningSpotSet.has(dozen.id)}
-              {disabled}
-              onpointerenter={(e) => handlePointerEnter(e, dozen.id)}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract(dozen.id)}
-              oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
-            >
-              <span class="out-label">{dozen.label}</span>
-              {#if betAmountMap.has(dozen.id)}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get(dozen.id)!} size="sm" winning={winningSpotSet.has(dozen.id)} />
-                </span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-
-        <!-- Even-Money Outside Bets -->
-        <div class="h-outside-row h-outside-row--even">
-          {#each [
-            { id: 'low', label: '1-18', swatch: null },
-            { id: 'even', label: 'PAR', swatch: null },
-            { id: 'red', label: 'ROJO', swatch: 'red' },
-            { id: 'black', label: 'NEGRO', swatch: 'black' },
-            { id: 'odd', label: 'IMPAR', swatch: null },
-            { id: 'high', label: '19-36', swatch: null },
-          ] as outside}
-            <button
-              type="button"
-              class="gcell gcell--outside"
-              class:gcell--swatch-red={outside.swatch === 'red'}
-              class:gcell--swatch-black={outside.swatch === 'black'}
-              class:gcell--hl={hoveredSpotId === outside.id}
-              class:gcell--win-out={winningSpotSet.has(outside.id)}
-              {disabled}
-              onpointerenter={(e) => handlePointerEnter(e, outside.id)}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract(outside.id)}
-              oncontextmenu={(e) => handleSpotContext(e, outside.id)}
-            >
-              <span class="out-label">{outside.label}</span>
-              {#if betAmountMap.has(outside.id)}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get(outside.id)!} size="sm" winning={winningSpotSet.has(outside.id)} />
-                </span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      </div>
-    </div>
-  {:else}
-    <!-- VERTICAL LIVE STUDIO TABLE (EXACT PLAYTECH LIVE DOUBLE-ZERO STYLE) -->
-    <div class="glass-felt glass-felt--vert">
-      <div class="v-grid">
-        <!-- Top-right twin peaked 0 | 00 header above 1-2-3 -->
-        <div class="v-zeros-row">
-          <button
-            type="button"
-            class="gcell gcell--zero v-zero-cap"
-            class:gcell--hl={highlightedNumbers.has(0)}
-            class:gcell--win={winningNumber === 0}
-            {disabled}
-            onmouseenter={() => (hoveredSpotId = 'straight-0')}
-            onmouseleave={() => (hoveredSpotId = null)}
-            onclick={() => handleSpotInteract('straight-0')}
-            oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
-            aria-label="Pleno 0"
-          >
-            <span class="gnum gnum--green">0</span>
-            {#if winningNumber === 0}<span class="dolly"></span>{/if}
-            {#if betAmountMap.has('straight-0')}
-              <span class="placed-chip">
-                <CasinoChip value={betAmountMap.get('straight-0')!} size="sm" winning={winningSpotSet.has('straight-0')} />
-              </span>
-            {/if}
-          </button>
-
-          <button
-            type="button"
-            class="gcell gcell--zero v-zero-cap"
-            class:gcell--hl={highlightedNumbers.has('00')}
-            class:gcell--win={winningNumber === '00'}
-            {disabled}
-            onmouseenter={() => (hoveredSpotId = 'straight-00')}
-            onmouseleave={() => (hoveredSpotId = null)}
-            onclick={() => handleSpotInteract('straight-00')}
-            oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
-            aria-label="Pleno 00"
-          >
-            <span class="gnum gnum--green">00</span>
-            {#if winningNumber === '00'}<span class="dolly"></span>{/if}
-            {#if betAmountMap.has('straight-00')}
-              <span class="placed-chip">
-                <CasinoChip value={betAmountMap.get('straight-00')!} size="sm" winning={winningSpotSet.has('straight-00')} />
-              </span>
-            {/if}
-          </button>
-
-          <!-- Vertical split 0 / 00 hotspot -->
-          <button
-            type="button"
-            class="zero-split-hotspot zero-split-hotspot--v"
-            class:hotspot--active={hoveredSpotId === 'split-0-00'}
-            {disabled}
-            aria-label="Caballo 0/00"
-            onmouseenter={() => (hoveredSpotId = 'split-0-00')}
-            onmouseleave={() => (hoveredSpotId = null)}
-            onclick={() => handleSpotInteract('split-0-00')}
-            oncontextmenu={(e) => handleSpotContext(e, 'split-0-00')}
-          >
-            {#if betAmountMap.has('split-0-00')}
-              <span class="placed-chip placed-chip--hotspot">
-                <CasinoChip value={betAmountMap.get('split-0-00')!} size="sm" winning={winningSpotSet.has('split-0-00')} />
-              </span>
-            {/if}
-          </button>
-        </div>
-
-        <!-- Left Column 1: Even-Money Outside Bets (1-18, PAR, Red, Black, IMPAR, 19-36) -->
-        <div class="v-outside-even">
-          {#each [
-            { id: 'low', label: '1-18', swatch: null },
-            { id: 'even', label: 'PAR', swatch: null },
-            { id: 'red', label: '', swatch: 'red' },
-            { id: 'black', label: '', swatch: 'black' },
-            { id: 'odd', label: 'IMPAR', swatch: null },
-            { id: 'high', label: '19-36', swatch: null },
-          ] as outside}
-            <button
-              type="button"
-              class="gcell gcell--outside v-side-cell"
-              class:gcell--swatch-red={outside.swatch === 'red'}
-              class:gcell--swatch-black={outside.swatch === 'black'}
-              class:gcell--hl={hoveredSpotId === outside.id}
-              class:gcell--win-out={winningSpotSet.has(outside.id)}
-              {disabled}
-              aria-label={BET_CATALOG.get(outside.id)?.label ?? outside.id}
-              onpointerenter={(e) => handlePointerEnter(e, outside.id)}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract(outside.id)}
-              oncontextmenu={(e) => handleSpotContext(e, outside.id)}
-            >
-              {#if outside.label}
-                <span class="v-rot-label">{outside.label}</span>
-              {/if}
-              {#if betAmountMap.has(outside.id)}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get(outside.id)!} size="sm" winning={winningSpotSet.has(outside.id)} />
-                </span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-
-        <!-- Left Column 2: Dozens (1-12, 13-24, 25-36) -->
-        <div class="v-outside-dozens">
-          {#each [
-            { id: 'dozen-1', label: '1-12' },
-            { id: 'dozen-2', label: '13-24' },
-            { id: 'dozen-3', label: '25-36' },
-          ] as dozen}
-            <button
-              type="button"
-              class="gcell gcell--outside v-side-cell"
-              class:gcell--hl={hoveredSpotId === dozen.id}
-              class:gcell--win-out={winningSpotSet.has(dozen.id)}
-              {disabled}
-              onpointerenter={(e) => handlePointerEnter(e, dozen.id)}
-              onpointerleave={handlePointerLeave}
-              onclick={() => handleSpotInteract(dozen.id)}
-              oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
-            >
-              <span class="v-rot-label">{dozen.label}</span>
-              {#if betAmountMap.has(dozen.id)}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get(dozen.id)!} size="sm" winning={winningSpotSet.has(dozen.id)} />
-                </span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-
-        <!-- Right 3x12 Numbers Matrix + Hotspots -->
-        <div class="numbers-matrix v-numbers-wrap">
-          <div class="v-numbers-grid">
-            {#each VERT_ROWS as row}
-              {#each row as num}
-                {@const color = getPocketColor(num)}
-                <div
-                  class="gcell gcell--num v-num-cell"
-                  class:gcell--hl={highlightedNumbers.has(num)}
-                  class:gcell--win={winningNumber === num}
-                >
-                  <span class="gnum gnum--{color}">{num}</span>
-                  {#if winningNumber === num}<span class="dolly"></span>{/if}
-                </div>
-              {/each}
-            {/each}
-          </div>
-
-          <div class="hotspots-layer">
-            {#each VERT_HOTSPOTS as spot (spot.id)}
-              {@const amount = betAmountMap.get(spot.id)}
               <button
                 type="button"
-                class="hotspot v-spot--{spot.kind}"
-                class:hotspot--active={hoveredSpotId === spot.id}
-                style:left="{spot.leftPct}%"
-                style:top="{spot.topPct}%"
+                data-spot-id="straight-00"
+                data-straight-id="straight-00"
+                class="gcell gcell--zero v-zero-cap"
+                class:gcell--hl={highlightedNumbers.has('00')}
+                class:gcell--win={winningNumber === '00'}
                 {disabled}
-                aria-label={BET_CATALOG.get(spot.id)?.label ?? spot.id}
-                onmouseenter={() => (hoveredSpotId = spot.id)}
-                onmouseleave={() => (hoveredSpotId = null)}
-                onclick={() => handleSpotInteract(spot.id)}
-                oncontextmenu={(e) => handleSpotContext(e, spot.id)}
+                onpointerenter={(e) => handlePointerEnter(e, 'straight-00')}
+                onpointerleave={handlePointerLeave}
+                onclick={(e) => handleKeyboardClick(e, 'straight-00')}
+                oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
+                aria-label="Pleno 00"
               >
-                {#if amount !== undefined}
-                  <span class="placed-chip placed-chip--hotspot">
-                    <CasinoChip value={amount} size="sm" winning={winningSpotSet.has(spot.id)} />
+                <span class="gnum gnum--green">00</span>
+                {#if winningNumber === '00'}<span class="dolly"></span>{/if}
+                {#if betAmountMap.has('straight-00')}
+                  <span class="placed-chip">
+                    <CasinoChip value={betAmountMap.get('straight-00')!} size="sm" winning={winningSpotSet.has('straight-00')} />
                   </span>
                 {/if}
               </button>
-            {/each}
+
+              <button
+                type="button"
+                data-spot-id="split-0-00"
+                class="zero-split-hotspot zero-split-hotspot--v"
+                class:hotspot--active={hoveredSpotId === 'split-0-00'}
+                {disabled}
+                aria-label="Caballo 0/00"
+                onpointerenter={(e) => handlePointerEnter(e, 'split-0-00')}
+                onpointerleave={handlePointerLeave}
+                onclick={(e) => handleKeyboardClick(e, 'split-0-00')}
+                oncontextmenu={(e) => handleSpotContext(e, 'split-0-00')}
+              >
+                {#if betAmountMap.has('split-0-00')}
+                  <span class="placed-chip placed-chip--hotspot">
+                    <CasinoChip value={betAmountMap.get('split-0-00')!} size="sm" winning={winningSpotSet.has('split-0-00')} />
+                  </span>
+                {/if}
+              </button>
+            </div>
+
+            <!-- Left Column 1: Even-Money Outside Bets -->
+            <div class="v-outside-even">
+              {#each [
+                { id: 'low', label: '1-18', swatch: null },
+                { id: 'even', label: 'PAR', swatch: null },
+                { id: 'red', label: '', swatch: 'red' },
+                { id: 'black', label: '', swatch: 'black' },
+                { id: 'odd', label: 'IMPAR', swatch: null },
+                { id: 'high', label: '19-36', swatch: null },
+              ] as outside}
+                <button
+                  type="button"
+                  data-spot-id={outside.id}
+                  class="gcell gcell--outside v-side-cell"
+                  class:gcell--swatch-red={outside.swatch === 'red'}
+                  class:gcell--swatch-black={outside.swatch === 'black'}
+                  class:gcell--hl={hoveredSpotId === outside.id}
+                  class:gcell--win-out={winningSpotSet.has(outside.id)}
+                  {disabled}
+                  aria-label={BET_CATALOG.get(outside.id)?.label ?? outside.id}
+                  onpointerenter={(e) => handlePointerEnter(e, outside.id)}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, outside.id)}
+                  oncontextmenu={(e) => handleSpotContext(e, outside.id)}
+                >
+                  {#if outside.label}
+                    <span class="v-rot-label">{outside.label}</span>
+                  {/if}
+                  {#if betAmountMap.has(outside.id)}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get(outside.id)!} size="sm" winning={winningSpotSet.has(outside.id)} />
+                    </span>
+                  {/if}
+                </button>
+              {/each}
+            </div>
+
+            <!-- Left Column 2: Dozens -->
+            <div class="v-outside-dozens">
+              {#each [
+                { id: 'dozen-1', label: '1-12' },
+                { id: 'dozen-2', label: '13-24' },
+                { id: 'dozen-3', label: '25-36' },
+              ] as dozen}
+                <button
+                  type="button"
+                  data-spot-id={dozen.id}
+                  class="gcell gcell--outside v-side-cell"
+                  class:gcell--hl={hoveredSpotId === dozen.id}
+                  class:gcell--win-out={winningSpotSet.has(dozen.id)}
+                  {disabled}
+                  onpointerenter={(e) => handlePointerEnter(e, dozen.id)}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, dozen.id)}
+                  oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
+                >
+                  <span class="v-rot-label">{dozen.label}</span>
+                  {#if betAmountMap.has(dozen.id)}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get(dozen.id)!} size="sm" winning={winningSpotSet.has(dozen.id)} />
+                    </span>
+                  {/if}
+                </button>
+              {/each}
+            </div>
+
+            <!-- Right 3x12 Numbers Matrix + Hotspots -->
+            <div class="numbers-matrix v-numbers-wrap">
+              <div class="v-numbers-grid">
+                {#each VERT_ROWS as row}
+                  {#each row as num}
+                    {@const color = getPocketColor(num)}
+                    <div
+                      data-straight-id="straight-{num}"
+                      class="gcell gcell--num v-num-cell"
+                      class:gcell--hl={highlightedNumbers.has(num)}
+                      class:gcell--win={winningNumber === num}
+                    >
+                      <span class="gnum gnum--{color}">{num}</span>
+                      {#if winningNumber === num}<span class="dolly"></span>{/if}
+                    </div>
+                  {/each}
+                {/each}
+              </div>
+
+              <div class="hotspots-layer">
+                {#each VERT_HOTSPOTS as spot (spot.id)}
+                  {@const amount = betAmountMap.get(spot.id)}
+                  <button
+                    type="button"
+                    data-spot-id={spot.id}
+                    class="hotspot v-spot--{spot.kind}"
+                    class:hotspot--active={hoveredSpotId === spot.id}
+                    style:left="{spot.leftPct}%"
+                    style:top="{spot.topPct}%"
+                    {disabled}
+                    aria-label={BET_CATALOG.get(spot.id)?.label ?? spot.id}
+                    onpointerenter={(e) => handlePointerEnter(e, spot.id)}
+                    onpointerleave={handlePointerLeave}
+                    onclick={(e) => handleKeyboardClick(e, spot.id)}
+                    oncontextmenu={(e) => handleSpotContext(e, spot.id)}
+                  >
+                    {#if amount !== undefined}
+                      <span class="placed-chip placed-chip--hotspot">
+                        <CasinoChip value={amount} size="sm" winning={winningSpotSet.has(spot.id)} />
+                      </span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <!-- Bottom 2to1 Columns -->
+            <div class="v-columns-row">
+              {#each [1, 2, 3] as colIdx}
+                {@const spotId = `column-${colIdx}`}
+                <button
+                  type="button"
+                  data-spot-id={spotId}
+                  class="gcell gcell--outside v-col-cell"
+                  class:gcell--hl={hoveredSpotId === spotId}
+                  class:gcell--win-out={winningSpotSet.has(spotId)}
+                  {disabled}
+                  onpointerenter={(e) => handlePointerEnter(e, spotId)}
+                  onpointerleave={handlePointerLeave}
+                  onclick={(e) => handleKeyboardClick(e, spotId)}
+                  oncontextmenu={(e) => handleSpotContext(e, spotId)}
+                >
+                  <span class="out-label">2to1</span>
+                  {#if betAmountMap.has(spotId)}
+                    <span class="placed-chip">
+                      <CasinoChip value={betAmountMap.get(spotId)!} size="sm" winning={winningSpotSet.has(spotId)} />
+                    </span>
+                  {/if}
+                </button>
+              {/each}
+            </div>
           </div>
         </div>
-
-        <!-- Bottom 2to1 Columns -->
-        <div class="v-columns-row">
-          {#each [1, 2, 3] as colIdx}
-            {@const spotId = `column-${colIdx}`}
-            <button
-              type="button"
-              class="gcell gcell--outside v-col-cell"
-              class:gcell--hl={hoveredSpotId === spotId}
-              class:gcell--win-out={winningSpotSet.has(spotId)}
-              {disabled}
-              onmouseenter={() => (hoveredSpotId = spotId)}
-              onmouseleave={() => (hoveredSpotId = null)}
-              onclick={() => handleSpotInteract(spotId)}
-              oncontextmenu={(e) => handleSpotContext(e, spotId)}
-            >
-              <span class="out-label">2to1</span>
-              {#if betAmountMap.has(spotId)}
-                <span class="placed-chip">
-                  <CasinoChip value={betAmountMap.get(spotId)!} size="sm" winning={winningSpotSet.has(spotId)} />
-                </span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      </div>
+      {/if}
     </div>
-  {/if}
+
+    <!-- Right-Side Vertical Casino Chip Rail -->
+    <aside class="chip-rail" aria-label="Panel de fichas">
+      <span class="chip-rail__label">FICHAS</span>
+      <div class="chip-rail__stack" role="radiogroup" aria-label="Fichas de apuesta">
+        {#each CHIP_DENOMINATIONS as denom}
+          <CasinoChip
+            value={denom}
+            size="md"
+            interactive={true}
+            selected={selectedChip === denom && !removeMode}
+            disabled={disabled || denom > balance}
+            onclick={() => onSelectChip(denom)}
+          />
+        {/each}
+      </div>
+    </aside>
+  </div>
 </div>
 
 <style>
@@ -716,7 +899,7 @@
     width: 100%;
     border-radius: var(--radius-lg);
     background: linear-gradient(180deg, rgba(16, 12, 16, 0.94) 0%, rgba(7, 6, 9, 0.98) 100%);
-    padding: 12px 14px 16px;
+    padding: 12px 12px 14px;
     border: 1px solid rgba(255, 206, 112, 0.24);
     box-shadow:
       0 18px 50px rgba(0, 0, 0, 0.78),
@@ -732,7 +915,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     margin-bottom: 10px;
     height: 28px;
     padding: 0 2px;
@@ -746,7 +929,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-    gap: 7px;
+    gap: 6px;
     font-size: 12px;
     line-height: 1.2;
   }
@@ -755,7 +938,7 @@
     font-family: var(--font-display);
     color: var(--gold-bright);
     font-weight: 700;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
   }
 
   .preview-payout {
@@ -775,29 +958,86 @@
   .preview-hint {
     color: var(--text-muted);
     font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .preview-remove {
     color: #fca5a5;
     font-weight: 600;
-    font-size: 12px;
+    font-size: 11.5px;
   }
 
-  .layout-toggle {
+  .felt-tools {
+    display: flex;
+    align-items: center;
+    gap: 5px;
     flex-shrink: 0;
-    padding: 5px 10px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 210, 120, 0.3);
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--text-ivory);
-    font-size: 11px;
-    font-weight: 600;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
   }
 
-  .layout-toggle:hover {
+  .tool-pill {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 210, 120, 0.28);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .tool-pill:hover {
     background: rgba(255, 206, 112, 0.16);
     border-color: var(--gold-main);
+    color: #ffffff;
+  }
+
+  .tool-pill--active {
+    background: rgba(255, 196, 62, 0.2);
+    border-color: var(--gold-bright);
+    color: var(--gold-bright);
+    box-shadow: 0 0 12px rgba(255, 196, 62, 0.22);
+  }
+
+  /* Main Table + Right-Side Vertical Chip Rail */
+  .table-with-rail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 62px;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .table-main-col {
+    min-width: 0;
+  }
+
+  .chip-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 6px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(24, 16, 26, 0.92) 0%, rgba(10, 8, 13, 0.96) 100%);
+    border: 1px solid rgba(255, 204, 102, 0.24);
+    box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.65);
+    touch-action: manipulation;
+  }
+
+  .chip-rail__label {
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: var(--gold-main);
+  }
+
+  .chip-rail__stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
   }
 
   .felt-scroll {
@@ -806,24 +1046,30 @@
     padding-bottom: 2px;
   }
 
-  /* Dark Obsidian Glass Surface (Playtech Live aesthetic) */
+  /* Dark Obsidian Glass Surface */
   .glass-felt {
     border-radius: 12px;
     background:
       radial-gradient(ellipse at 50% 0%, rgba(160, 26, 16, 0.16) 0%, rgba(8, 8, 12, 0.96) 65%);
     border: 1px solid rgba(215, 228, 245, 0.18);
-    padding: 14px;
+    padding: 12px;
     box-shadow: inset 0 0 38px rgba(0, 0, 0, 0.65);
+    touch-action: manipulation;
+  }
+
+  /* Prevent scroll hijacking while swipe-painting chips directly across the felt */
+  .glass-felt--paint {
+    touch-action: none;
   }
 
   .glass-felt--horiz {
-    min-width: 610px;
+    min-width: 580px;
   }
 
   .glass-felt--vert {
     max-width: 390px;
     margin: 0 auto;
-    padding: 12px 10px;
+    padding: 10px 8px;
   }
 
   /* Shared Glass Cells */
@@ -877,10 +1123,9 @@
     box-shadow: inset 0 0 0 1.5px #ffe28a;
   }
 
-  /* Vibrant High-Contrast Typography matching Playtech Live */
   .gnum {
     font-family: var(--font-sans);
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 800;
     letter-spacing: -0.02em;
     pointer-events: none;
@@ -904,7 +1149,7 @@
 
   .out-label {
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
     letter-spacing: 0.08em;
     color: #f3f6fb;
@@ -914,7 +1159,7 @@
   /* HORIZONTAL GRID */
   .h-main-grid {
     display: grid;
-    grid-template-columns: 56px 1fr 50px;
+    grid-template-columns: 52px 1fr 48px;
   }
 
   .h-zeros-col {
@@ -948,8 +1193,8 @@
 
   .h-outside-row {
     display: grid;
-    margin-left: 56px;
-    margin-right: 50px;
+    margin-left: 52px;
+    margin-right: 48px;
   }
 
   .h-outside-row--dozens {
@@ -965,11 +1210,11 @@
     height: 44px;
   }
 
-  /* VERTICAL LIVE STUDIO GRID (Exact screenshot layout) */
+  /* VERTICAL LIVE STUDIO GRID */
   .v-grid {
     display: grid;
-    grid-template-columns: 38px 38px 1fr;
-    grid-template-rows: 42px auto 38px;
+    grid-template-columns: 34px 34px 1fr;
+    grid-template-rows: 40px auto 36px;
   }
 
   .v-zeros-row {
@@ -1000,12 +1245,12 @@
   }
 
   .v-side-cell {
-    min-height: 54px;
+    min-height: 48px;
   }
 
   .v-rot-label {
     writing-mode: vertical-rl;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     letter-spacing: 0.08em;
     color: #f3f6fb;
@@ -1020,7 +1265,7 @@
   .v-numbers-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(12, 38px);
+    grid-template-rows: repeat(12, 37px);
   }
 
   .v-columns-row {
@@ -1031,7 +1276,7 @@
   }
 
   .v-col-cell {
-    height: 38px;
+    height: 36px;
   }
 
   /* HOTSPOTS OVERLAY */
@@ -1079,7 +1324,7 @@
   .h-spot--street { width: 5.4%; height: 12%; z-index: 5; }
   .h-spot--corner, .h-spot--sixline { width: 2.9%; height: 13%; z-index: 7; border-radius: 50%; }
 
-  /* Vertical hotspot proportions (tuned for accurate thumb tapping on phones) */
+  /* Vertical hotspot proportions */
   .v-spot--straight { width: 25%; height: 6.4%; z-index: 2; }
   .v-spot--split-h { width: 18%; height: 2.1%; z-index: 4; }
   .v-spot--split-v { width: 8.5%; height: 4.8%; z-index: 4; }
@@ -1107,7 +1352,7 @@
     transform: translate(-50%, -50%);
     z-index: 12;
     pointer-events: none;
-    animation: chipDrop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    animation: chipDrop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .placed-chip--hotspot {
@@ -1130,28 +1375,49 @@
 
   @media (max-width: 768px) {
     .table-enclosure {
-      padding: 8px 8px 10px;
+      padding: 8px 6px 10px;
+    }
+
+    .table-with-rail {
+      grid-template-columns: minmax(0, 1fr) 52px;
+      gap: 6px;
+    }
+
+    .chip-rail {
+      padding: 8px 4px;
+      gap: 6px;
+      border-radius: 12px;
+    }
+
+    .chip-rail__stack {
+      gap: 9px;
     }
 
     .glass-felt--vert {
       max-width: 100%;
-      padding: 8px 6px;
+      padding: 7px 5px;
+    }
+
+    .v-grid {
+      grid-template-columns: 30px 30px 1fr;
+      grid-template-rows: 38px auto 34px;
     }
 
     .v-numbers-grid {
       grid-template-rows: repeat(12, 36px);
     }
 
-    .v-side-cell {
-      min-height: 48px;
-    }
-
     .gnum {
-      font-size: 17px;
+      font-size: 16.5px;
     }
 
     .preview-hint {
-      font-size: 11px;
+      font-size: 10.5px;
+    }
+
+    .tool-pill {
+      padding: 4px 7px;
+      font-size: 10px;
     }
   }
 </style>

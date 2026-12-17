@@ -153,18 +153,18 @@
   }
 
   .chip--interactive:hover:not(:disabled) {
-    transform: translateY(-4px) scale(1.04);
+    transform: translateX(-3px) scale(1.06);
     box-shadow:
-      0 10px 20px rgba(0, 0, 0, 0.72),
+      0 8px 18px rgba(0, 0, 0, 0.72),
       0 0 0 1.5px rgba(242, 213, 136, 0.55);
   }
 
   .chip--selected {
-    transform: translateY(-8px) scale(1.08) !important;
+    transform: translateX(-5px) scale(1.1) !important;
     box-shadow:
-      0 12px 24px rgba(0, 0, 0, 0.8),
+      0 10px 22px rgba(0, 0, 0, 0.8),
       0 0 0 2.5px var(--gold-bright),
-      0 0 18px rgba(242, 213, 136, 0.55) !important;
+      0 0 18px rgba(242, 213, 136, 0.6) !important;
   }
 
   .chip--interactive:disabled {
