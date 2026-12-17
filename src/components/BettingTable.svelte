@@ -46,7 +46,7 @@
   // Imperative drag-paint stroke state
   let activePointerId: number | null = null;
   let dragOriginGroup: string | null = null;
-  let paintedInStroke = new Set<string>();
+  let lastPaintedSpotId: string | null = null;
   let touchFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
@@ -351,7 +351,7 @@
 
     activePointerId = event.pointerId;
     dragOriginGroup = getDragGroup(meta.type);
-    paintedInStroke = new Set([spotId]);
+    lastPaintedSpotId = spotId;
     isPainting = dragPaintEnabled;
 
     if (dragPaintEnabled) {
@@ -370,9 +370,9 @@
       return;
     }
     const spotId = resolveSpotAtPoint(event.clientX, event.clientY, dragOriginGroup);
-    if (!spotId || paintedInStroke.has(spotId)) return;
+    if (!spotId || spotId === lastPaintedSpotId) return;
 
-    paintedInStroke.add(spotId);
+    lastPaintedSpotId = spotId;
     applySpotAction(spotId);
   }
 
@@ -380,8 +380,8 @@
     if (activePointerId !== event.pointerId) return;
     activePointerId = null;
     dragOriginGroup = null;
+    lastPaintedSpotId = null;
     isPainting = false;
-    paintedInStroke.clear();
   }
 </script>
 
