@@ -223,27 +223,7 @@
   <!-- Illuminated Live TV Studio Arch Backdrop -->
   <div class="studio-backdrop" aria-hidden="true">
     <div class="studio-arch">
-      <div class="studio-screen" class:studio-screen--fire={displayFireNumbers.length > 0 && pendingSpin !== null}>
-        {#if displayFireNumbers.length > 0 && pendingSpin !== null}
-          <!-- Dramatic Playtech Fire Blaze Numbers Reveal on Studio Screen -->
-          <div class="fire-screen-reveal">
-            <span class="fire-screen-eyebrow">🔥 NÚMEROS EN LLAMAS</span>
-            <div class="fire-cards">
-              {#each displayFireNumbers as fb}
-                <span class="fire-card tabular">
-                  <strong>{fb.number}</strong>
-                  <small>×{fb.multiplier}</small>
-                </span>
-              {/each}
-            </div>
-          </div>
-        {:else}
-          <div class="studio-logo">
-            <span class="studio-logo__eyebrow">LIVE STUDIO · 0 &amp; 00</span>
-            <span class="studio-logo__title">MEGA FIRE BLAZE</span>
-          </div>
-        {/if}
-      </div>
+      <div class="studio-screen" class:studio-screen--fire={displayFireNumbers.length > 0 && pendingSpin !== null}></div>
     </div>
     <!-- Floating Studio Embers -->
     <span class="ember ember--1"></span>
@@ -252,6 +232,28 @@
     <span class="ember ember--4"></span>
     <span class="ember ember--5"></span>
     <span class="ember ember--6"></span>
+  </div>
+
+  <!-- Foreground Studio Marquee / Fire Blaze Numbers (Always in Front, Never Covered by Wheel) -->
+  <div class="studio-marquee">
+    {#if displayFireNumbers.length > 0}
+      <div class="fire-screen-reveal">
+        <span class="fire-screen-eyebrow">🔥 NÚMEROS EN LLAMAS</span>
+        <div class="fire-cards">
+          {#each displayFireNumbers as fb}
+            <span class="fire-card tabular">
+              <strong>{fb.number}</strong>
+              <small>×{fb.multiplier}</small>
+            </span>
+          {/each}
+        </div>
+      </div>
+    {:else}
+      <div class="studio-logo">
+        <span class="studio-logo__eyebrow">LIVE STUDIO · 0 &amp; 00</span>
+        <span class="studio-logo__title">MEGA FIRE BLAZE</span>
+      </div>
+    {/if}
   </div>
 
   <!-- Wheel Pedestal & Canvas with Camera Zoom Drama -->
@@ -384,6 +386,17 @@
     background: radial-gradient(ellipse at 50% 25%, #b84210 0%, #2a1038 58%, #0a0b22 100%);
   }
 
+  .studio-marquee {
+    position: relative;
+    z-index: 6;
+    min-height: 54px;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 8px 0;
+  }
+
   .studio-logo {
     display: flex;
     flex-direction: column;
@@ -480,8 +493,8 @@
 
   .wheel-pedestal {
     position: relative;
-    z-index: 2;
-    margin-top: 32px;
+    z-index: 3;
+    margin-top: 2px;
     width: 100%;
     display: flex;
     align-items: center;
@@ -490,7 +503,7 @@
   }
 
   .wheel-pedestal--zoom {
-    transform: scale(1.065);
+    transform: scale(1.045);
   }
 
   .wheel-canvas-wrap {
@@ -681,7 +694,8 @@
 
   @media (max-width: 640px) {
     .studio-stage { padding: 10px 8px 8px; gap: 6px; }
-    .wheel-pedestal { margin-top: 28px; }
-    .wheel-canvas-wrap { width: min(74vw, 255px); }
+    .studio-marquee { min-height: 50px; padding-top: 2px; }
+    .wheel-pedestal { margin-top: 2px; }
+    .wheel-canvas-wrap { width: min(72vw, 250px); }
   }
 </style>
