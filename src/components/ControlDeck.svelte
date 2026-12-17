@@ -372,43 +372,61 @@
     }
   }
 
-  @media (max-width: 640px) {
+  @media (max-width: 768px) {
     .control-deck {
-      padding: 12px;
+      padding: 8px 10px;
+      gap: 8px;
+      border-radius: 14px;
+      backdrop-filter: blur(12px);
     }
 
     .bankroll-panel {
-      gap: 10px;
-      padding: 8px 10px;
+      gap: 8px;
+      padding: 5px 10px;
+    }
+
+    .metric-label {
+      font-size: 8.5px;
     }
 
     .metric-value {
-      font-size: 14.5px;
+      font-size: 13.5px;
+    }
+
+    .metric-divider {
+      height: 22px;
     }
 
     .chip-rack {
-      gap: 7px;
-      flex-wrap: wrap;
+      gap: 6px;
+      padding: 2px 0;
+      flex-wrap: nowrap;
+      overflow-x: auto;
     }
 
     .action-bar {
       flex-direction: column;
       align-items: stretch;
+      gap: 7px;
     }
 
     .action-group {
       justify-content: space-between;
-      flex-wrap: wrap;
+      gap: 4px;
+      flex-wrap: nowrap;
     }
 
     .action-btn {
-      flex: 1 1 auto;
-      padding: 8px 8px;
-      font-size: 11px;
+      flex: 1 1 0;
+      padding: 7px 4px;
+      font-size: 10.5px;
+      white-space: nowrap;
     }
 
     .spin-btn {
       width: 100%;
+      padding: 11px 16px;
+      font-size: 12.5px;
     }
   }
 </style>

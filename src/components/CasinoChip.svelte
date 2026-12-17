@@ -176,11 +176,11 @@
     animation: pulseGold 1.1s ease-in-out infinite;
   }
 
-  @media (max-width: 640px) {
+  @media (max-width: 768px) {
     .chip--md {
-      width: 42px;
-      height: 42px;
-      font-size: 11px;
+      width: 40px;
+      height: 40px;
+      font-size: 10.5px;
     }
 
     .chip--sm {

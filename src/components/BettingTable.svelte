@@ -17,13 +17,30 @@
   let { activeBets, lastOutcome, disabled, removeMode, onPlaceBet, onRemoveBet }: Props = $props();
 
   let hoveredSpotId = $state<string | null>(null);
+  let recentTouchSpotId = $state<string | null>(null);
   let orientation = $state<'horizontal' | 'vertical'>('horizontal');
+  let touchFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
     if (window.innerWidth <= 820) {
       orientation = 'vertical';
     }
+    return () => {
+      if (touchFeedbackTimer) clearTimeout(touchFeedbackTimer);
+    };
   });
+
+  function handlePointerEnter(e: PointerEvent, spotId: string): void {
+    if (e.pointerType !== 'touch') {
+      hoveredSpotId = spotId;
+    }
+  }
+
+  function handlePointerLeave(e: PointerEvent): void {
+    if (e.pointerType !== 'touch') {
+      hoveredSpotId = null;
+    }
+  }
 
   // Horizontal layout: 3 rows x 12 cols (row 0 = 3..36, row 1 = 2..35, row 2 = 1..34)
   const HORIZ_ROWS: readonly (readonly NumericPocket[])[] = [
@@ -205,13 +222,17 @@
     return map;
   });
 
-  const hoveredSpot = $derived(hoveredSpotId ? (BET_CATALOG.get(hoveredSpotId) ?? null) : null);
+  const activePreviewId = $derived(hoveredSpotId ?? recentTouchSpotId);
+  const hoveredSpot = $derived(activePreviewId ? (BET_CATALOG.get(activePreviewId) ?? null) : null);
 
   const highlightedNumbers = $derived.by(() => {
     const set = new Set<PocketNumber>();
-    if (hoveredSpot) {
-      for (const n of hoveredSpot.numbers) {
-        set.add(n);
+    if (hoveredSpotId) {
+      const spot = BET_CATALOG.get(hoveredSpotId);
+      if (spot) {
+        for (const n of spot.numbers) {
+          set.add(n);
+        }
       }
     }
     return set;
@@ -220,8 +241,17 @@
   const winningSpotSet = $derived(new Set(lastOutcome?.winningSpotIds ?? []));
   const winningNumber = $derived(lastOutcome?.winningNumber ?? null);
 
+  function flashTouchPreview(spotId: string): void {
+    recentTouchSpotId = spotId;
+    if (touchFeedbackTimer) clearTimeout(touchFeedbackTimer);
+    touchFeedbackTimer = setTimeout(() => {
+      recentTouchSpotId = null;
+    }, 1100);
+  }
+
   function handleSpotInteract(spotId: string): void {
     if (disabled) return;
+    flashTouchPreview(spotId);
     if (removeMode) {
       if (betAmountMap.has(spotId)) {
         onRemoveBet(spotId);
@@ -286,8 +316,8 @@
               class:gcell--hl={highlightedNumbers.has('00')}
               class:gcell--win={winningNumber === '00'}
               {disabled}
-              onmouseenter={() => (hoveredSpotId = 'straight-00')}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, 'straight-00')}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract('straight-00')}
               oncontextmenu={(e) => handleSpotContext(e, 'straight-00')}
               aria-label="Pleno 00"
@@ -307,8 +337,8 @@
               class:gcell--hl={highlightedNumbers.has(0)}
               class:gcell--win={winningNumber === 0}
               {disabled}
-              onmouseenter={() => (hoveredSpotId = 'straight-0')}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, 'straight-0')}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract('straight-0')}
               oncontextmenu={(e) => handleSpotContext(e, 'straight-0')}
               aria-label="Pleno 0"
@@ -329,8 +359,8 @@
               class:hotspot--active={hoveredSpotId === 'split-0-00'}
               {disabled}
               aria-label="Caballo 0/00"
-              onmouseenter={() => (hoveredSpotId = 'split-0-00')}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, 'split-0-00')}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract('split-0-00')}
               oncontextmenu={(e) => handleSpotContext(e, 'split-0-00')}
             >
@@ -371,8 +401,8 @@
                   style:top="{spot.topPct}%"
                   {disabled}
                   aria-label={BET_CATALOG.get(spot.id)?.label ?? spot.id}
-                  onmouseenter={() => (hoveredSpotId = spot.id)}
-                  onmouseleave={() => (hoveredSpotId = null)}
+                  onpointerenter={(e) => handlePointerEnter(e, spot.id)}
+                  onpointerleave={handlePointerLeave}
                   onclick={() => handleSpotInteract(spot.id)}
                   oncontextmenu={(e) => handleSpotContext(e, spot.id)}
                 >
@@ -396,8 +426,8 @@
                 class:gcell--hl={hoveredSpotId === spotId}
                 class:gcell--win-out={winningSpotSet.has(spotId)}
                 {disabled}
-                onmouseenter={() => (hoveredSpotId = spotId)}
-                onmouseleave={() => (hoveredSpotId = null)}
+                onpointerenter={(e) => handlePointerEnter(e, spotId)}
+                onpointerleave={handlePointerLeave}
                 onclick={() => handleSpotInteract(spotId)}
                 oncontextmenu={(e) => handleSpotContext(e, spotId)}
                 aria-label="Columna {colIdx} (2to1)"
@@ -426,8 +456,8 @@
               class:gcell--hl={hoveredSpotId === dozen.id}
               class:gcell--win-out={winningSpotSet.has(dozen.id)}
               {disabled}
-              onmouseenter={() => (hoveredSpotId = dozen.id)}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, dozen.id)}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract(dozen.id)}
               oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
             >
@@ -459,8 +489,8 @@
               class:gcell--hl={hoveredSpotId === outside.id}
               class:gcell--win-out={winningSpotSet.has(outside.id)}
               {disabled}
-              onmouseenter={() => (hoveredSpotId = outside.id)}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, outside.id)}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract(outside.id)}
               oncontextmenu={(e) => handleSpotContext(e, outside.id)}
             >
@@ -562,8 +592,8 @@
               class:gcell--win-out={winningSpotSet.has(outside.id)}
               {disabled}
               aria-label={BET_CATALOG.get(outside.id)?.label ?? outside.id}
-              onmouseenter={() => (hoveredSpotId = outside.id)}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, outside.id)}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract(outside.id)}
               oncontextmenu={(e) => handleSpotContext(e, outside.id)}
             >
@@ -592,8 +622,8 @@
               class:gcell--hl={hoveredSpotId === dozen.id}
               class:gcell--win-out={winningSpotSet.has(dozen.id)}
               {disabled}
-              onmouseenter={() => (hoveredSpotId = dozen.id)}
-              onmouseleave={() => (hoveredSpotId = null)}
+              onpointerenter={(e) => handlePointerEnter(e, dozen.id)}
+              onpointerleave={handlePointerLeave}
               onclick={() => handleSpotInteract(dozen.id)}
               oncontextmenu={(e) => handleSpotContext(e, dozen.id)}
             >
@@ -691,6 +721,7 @@
     box-shadow:
       0 18px 50px rgba(0, 0, 0, 0.78),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    touch-action: manipulation;
   }
 
   .table-enclosure--remove {
@@ -703,17 +734,21 @@
     justify-content: space-between;
     gap: 10px;
     margin-bottom: 10px;
-    min-height: 26px;
+    height: 28px;
     padding: 0 2px;
   }
 
   .felt-preview {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
     gap: 7px;
     font-size: 12px;
-    line-height: 1.3;
+    line-height: 1.2;
   }
 
   .preview-name {
@@ -1044,12 +1079,12 @@
   .h-spot--street { width: 5.4%; height: 12%; z-index: 5; }
   .h-spot--corner, .h-spot--sixline { width: 2.9%; height: 13%; z-index: 7; border-radius: 50%; }
 
-  /* Vertical hotspot proportions */
-  .v-spot--straight { width: 24%; height: 6.2%; z-index: 2; }
-  .v-spot--split-h { width: 20%; height: 2.8%; z-index: 4; }
-  .v-spot--split-v { width: 11%; height: 5.4%; z-index: 4; }
-  .v-spot--street { width: 12%; height: 5.4%; z-index: 5; }
-  .v-spot--corner, .v-spot--sixline { width: 13%; height: 3%; z-index: 7; border-radius: 50%; }
+  /* Vertical hotspot proportions (tuned for accurate thumb tapping on phones) */
+  .v-spot--straight { width: 25%; height: 6.4%; z-index: 2; }
+  .v-spot--split-h { width: 18%; height: 2.1%; z-index: 4; }
+  .v-spot--split-v { width: 8.5%; height: 4.8%; z-index: 4; }
+  .v-spot--street { width: 11%; height: 4.8%; z-index: 5; }
+  .v-spot--corner, .v-spot--sixline { width: 11%; height: 2.4%; z-index: 7; border-radius: 50%; }
 
   .hotspot--active:not(.h-spot--straight):not(.v-spot--straight)::after {
     content: '';
@@ -1095,11 +1130,28 @@
 
   @media (max-width: 768px) {
     .table-enclosure {
-      padding: 10px 8px 12px;
+      padding: 8px 8px 10px;
+    }
+
+    .glass-felt--vert {
+      max-width: 100%;
+      padding: 8px 6px;
+    }
+
+    .v-numbers-grid {
+      grid-template-rows: repeat(12, 36px);
+    }
+
+    .v-side-cell {
+      min-height: 48px;
     }
 
     .gnum {
-      font-size: 18px;
+      font-size: 17px;
+    }
+
+    .preview-hint {
+      font-size: 11px;
     }
   }
 </style>
